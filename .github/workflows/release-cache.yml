@@ -14,7 +14,6 @@ on:
       - "app/src-tauri/Cargo.lock"
       - "relay/Cargo.toml"
       - "relay/Cargo.lock"
-      - ".github/workflows/release-cache.yml"
   schedule:
     # GitHub evicts unused caches after 7 days; refresh every 5 days.
     - cron: "17 5 */5 * *"
@@ -29,6 +28,10 @@ concurrency:
 
 jobs:
   warm:
+    # Version-bump commits ("Release 0.3.x") touch Cargo.toml/Cargo.lock without
+    # changing dependencies; skipping them prevents competing with Release for
+    # macOS runners at the exact same moment.
+    if: github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Release ')
     timeout-minutes: 30
     strategy:
       fail-fast: false

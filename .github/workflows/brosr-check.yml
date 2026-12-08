@@ -7,7 +7,13 @@ name: Brosr check
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - ".github/workflows/release*.yml"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - ".github/workflows/release*.yml"
   workflow_dispatch:
 
 permissions:
