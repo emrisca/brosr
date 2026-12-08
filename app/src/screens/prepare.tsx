@@ -18,18 +18,26 @@ type Props = {
 
 type Phase = 'working' | 'ready' | 'starting' | 'error';
 
-// The development build mounts every screen twice. One build is shared by both
-// mounts, so the answer reaches the screen that is still showing instead of
-// landing on the copy that was already gone.
+// The development build mounts every screen twice. One in-flight build is
+// shared across that double mount, then cleared shortly after settling so a
+// later visit to Prepare rebuilds fresh instead of serving a stale snapshot.
 const builds = new Map<string, Promise<Prepared>>();
 
-function build(browser: string) {
+function build(browser: string, force = false) {
+  if (force) builds.delete(browser);
   let pending = builds.get(browser);
   if (!pending) {
-    pending = prepare(browser).catch((cause) => {
-      builds.delete(browser);
-      throw cause;
-    });
+    pending = prepare(browser)
+      .then((result) => {
+        window.setTimeout(() => {
+          if (builds.get(browser) === pending) builds.delete(browser);
+        }, 1000);
+        return result;
+      })
+      .catch((cause) => {
+        if (builds.get(browser) === pending) builds.delete(browser);
+        throw cause;
+      });
     builds.set(browser, pending);
   }
   return pending;
@@ -40,10 +48,16 @@ export function Prepare({ browser, name, roomName, onRoomName, onReady, onBack }
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const [stage, setStage] = useState<Stage | null>(null);
   const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
     let stop: (() => void) | undefined;
+
+    setPhase('working');
+    setPrepared(null);
+    setStage(null);
+    setError('');
 
     // The listener goes on before the call, because the first stage lands while
     // the build is still running. A listener that arrives late is dropped.
@@ -54,7 +68,7 @@ export function Prepare({ browser, name, roomName, onRoomName, onReady, onBack }
       else off();
     });
 
-    build(browser.id)
+    build(browser.id, attempt > 0)
       .then((result) => {
         if (!live) return;
         setPrepared(result);
@@ -71,7 +85,7 @@ export function Prepare({ browser, name, roomName, onRoomName, onReady, onBack }
       live = false;
       stop?.();
     };
-  }, [browser.id]);
+  }, [browser.id, attempt]);
 
   async function begin() {
     setPhase('starting');
@@ -167,20 +181,26 @@ export function Prepare({ browser, name, roomName, onRoomName, onReady, onBack }
         <Button variant="ghost" onClick={onBack} disabled={phase === 'starting'}>
           Back
         </Button>
-        <Button
-          onClick={begin}
-          disabled={phase !== 'ready' || !prepared || !roomName.trim()}
-          aria-busy={phase === 'starting'}
-        >
-          {phase === 'starting' ? (
-            <>
-              <Loader2 className="animate-spin" aria-hidden="true" />
-              Starting the room
-            </>
-          ) : (
-            'Start the room'
-          )}
-        </Button>
+        {phase === 'error' ? (
+          <Button variant="secondary" onClick={() => setAttempt((count) => count + 1)}>
+            Try again
+          </Button>
+        ) : (
+          <Button
+            onClick={begin}
+            disabled={phase !== 'ready' || !prepared || !roomName.trim()}
+            aria-busy={phase === 'starting'}
+          >
+            {phase === 'starting' ? (
+              <>
+                <Loader2 className="animate-spin" aria-hidden="true" />
+                Starting the room
+              </>
+            ) : (
+              'Start the room'
+            )}
+          </Button>
+        )}
       </div>
     </div>
   );

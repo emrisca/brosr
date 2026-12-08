@@ -87,25 +87,26 @@ export function PeerRoom({ joined, onLeave }: Props) {
 
   useEffect(() => {
     let open = true;
+    let timer: number | undefined;
     const tick = async () => {
-      try {
-        const next = await status();
-        if (open) setLive('joined' in next ? next : null);
-      } catch {
-        if (open) setLive(null);
+      const [statusResult, panelResult] = await Promise.allSettled([status(true), guestPanel()]);
+      if (!open) return;
+      if (statusResult.status === 'fulfilled') {
+        setLive('joined' in statusResult.value ? statusResult.value : null);
+      } else {
+        setLive(null);
       }
-      try {
-        const next = await guestPanel();
-        if (open) setPanel(next);
-      } catch {
-        if (open) setPanel(null);
+      if (panelResult.status === 'fulfilled') {
+        setPanel(panelResult.value);
+      } else {
+        setPanel(null);
       }
+      if (open) timer = window.setTimeout(tick, 3000);
     };
     tick();
-    const timer = window.setInterval(tick, 3000);
     return () => {
       open = false;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [joined.peer]);
 
@@ -131,8 +132,8 @@ export function PeerRoom({ joined, onLeave }: Props) {
     setError('');
     setNotice('');
     try {
-      const answer = await reopen();
-      const next = await status();
+      const answer = await reopen(true);
+      const next = await status(true);
       if ('joined' in next) setLive(next);
       setNotice(`${answer.browser.name} is open.`);
     } catch (cause) {

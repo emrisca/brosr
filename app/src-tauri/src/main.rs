@@ -4,7 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -174,6 +174,17 @@ fn run_host(app: &AppHandle, args: Vec<String>) -> Result<Value, String> {
         .spawn()
         .map_err(|error| format!("Could not start Node: {error}"))?;
 
+    // Drain stdout concurrently on a worker thread while reading stderr line by
+    // line so a large JSON response on stdout can never deadlock against an
+    // unread pipe buffer before the child closes stderr.
+    let stdout_reader = child.stdout.take().map(|mut stdout| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout.read_to_end(&mut buf);
+            buf
+        })
+    });
+
     // The host reports each setup stage as one progress line on stderr. Each
     // line becomes an event, so the window moves before the command answers.
     // Every other line is kept for the error text.
@@ -196,10 +207,13 @@ fn run_host(app: &AppHandle, args: Vec<String>) -> Result<Value, String> {
         }
     }
 
-    let output = child
-        .wait_with_output()
+    let _status = child
+        .wait()
         .map_err(|error| format!("The host did not finish: {error}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout_bytes = stdout_reader
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
     let line = stdout
         .lines()
         .rev()
@@ -418,5 +432,47 @@ mod tests {
         let resumed = gate.enter().expect("resumed gate allows calls");
         drop(resumed);
         assert!(gate.pause_and_wait(Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn concurrent_stdout_stderr_drain_does_not_deadlock_on_large_output() {
+        // Verify that spawning a child that writes >128 KB to stdout before
+        // closing stderr completes cleanly when stdout is drained concurrently.
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("cmd");
+            c.args(["/C", "for /L %i in (1,1,2000) do @echo 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]);
+            c
+        } else {
+            let mut c = Command::new("sh");
+            c.args(["-c", "head -c 200000 /dev/zero | tr '\\0' 'x'; printf 'progress:{\"step\":1,\"total\":1,\"label\":\"ok\"}\\n' >&2"]);
+            c
+        };
+        let mut child = cmd
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn pipe test child");
+
+        let stdout_reader = child.stdout.take().map(|mut stdout| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let _ = stdout.read_to_end(&mut buf);
+                buf
+            })
+        });
+        let mut stderr_lines = Vec::new();
+        if let Some(stderr) = child.stderr.take() {
+            for line in BufReader::new(stderr).lines() {
+                let Ok(line) = line else { break };
+                stderr_lines.push(line);
+            }
+        }
+        let status = child.wait().expect("wait child");
+        let stdout = stdout_reader.unwrap().join().expect("join stdout");
+        assert!(status.success());
+        assert!(stdout.len() >= 128 * 1024);
+        if !cfg!(windows) {
+            assert!(stderr_lines.iter().any(|line| line.starts_with("progress:")));
+        }
     }
 }

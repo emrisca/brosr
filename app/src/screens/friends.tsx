@@ -37,10 +37,17 @@ function message(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
+function copyShortcut() {
+  return typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+    ? 'Cmd+C'
+    : 'Ctrl+C';
+}
+
 export function FriendsDialog({ open, onOpenChange, run, browserId, name, onJoined }: Props) {
   const [state, setState] = useState<FriendsState | null>(null);
   const [address, setAddress] = useState('');
   const [busy, setBusy] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [copied, setCopied] = useState(false);
@@ -48,10 +55,15 @@ export function FriendsDialog({ open, onOpenChange, run, browserId, name, onJoin
   const [draft, setDraft] = useState('');
 
   const load = useCallback(async () => {
+    setRefreshing(true);
+    setError('');
+    setNotice('');
     try {
       setState(await listFriends());
     } catch (cause) {
       setError(message(cause));
+    } finally {
+      setRefreshing(false);
     }
   }, []);
 
@@ -60,19 +72,21 @@ export function FriendsDialog({ open, onOpenChange, run, browserId, name, onJoin
   useEffect(() => {
     if (!open) return;
     let live = true;
+    let timer: number | undefined;
     const tick = async () => {
       try {
         const next = await listFriends();
         if (live) setState(next);
       } catch {
         // A failed poll leaves the last list on screen.
+      } finally {
+        if (live) timer = window.setTimeout(tick, 5000);
       }
     };
     tick();
-    const timer = window.setInterval(tick, 5000);
     return () => {
       live = false;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [open]);
 
@@ -127,7 +141,7 @@ export function FriendsDialog({ open, onOpenChange, run, browserId, name, onJoin
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      setError('Select the address and press Command C to copy it.');
+      setError(`Select the address and press ${copyShortcut()} to copy it.`);
     }
   }
 
@@ -403,8 +417,8 @@ export function FriendsDialog({ open, onOpenChange, run, browserId, name, onJoin
           <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
             Done
           </Button>
-          <Button variant="secondary" size="sm" onClick={load}>
-            Refresh
+          <Button variant="secondary" size="sm" onClick={load} disabled={refreshing}>
+            {refreshing ? 'Refreshing' : 'Refresh'}
           </Button>
         </DialogFooter>
       </DialogContent>

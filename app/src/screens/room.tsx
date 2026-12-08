@@ -35,8 +35,15 @@ function Metric({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+function copyShortcut() {
+  return typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+    ? 'Cmd+C'
+    : 'Ctrl+C';
+}
+
 export function Room({ run, onLeave }: Props) {
   const [live, setLive] = useState<Status | null>(null);
+  const [roomTitle, setRoomTitle] = useState(run.roomName || 'Room open');
   const [me, setMe] = useState('');
   const [copied, setCopied] = useState(false);
   const [copiedAddress, setCopiedAddress] = useState(false);
@@ -46,20 +53,26 @@ export function Room({ run, onLeave }: Props) {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    setRoomTitle(run.roomName || 'Room open');
+  }, [run.room, run.roomName]);
+
+  useEffect(() => {
     let open = true;
+    let timer: number | undefined;
     const tick = async () => {
       try {
         const next = await status();
         if (open) setLive('invite' in next ? next : null);
       } catch {
         if (open) setLive(null);
+      } finally {
+        if (open) timer = window.setTimeout(tick, 3000);
       }
     };
     tick();
-    const timer = setInterval(tick, 3000);
     return () => {
       open = false;
-      clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, []);
 
@@ -78,7 +91,8 @@ export function Room({ run, onLeave }: Props) {
   }, []);
 
   const relayReady = Boolean(live?.relayReady);
-  const browserOpen = Boolean(live?.browserAlive);
+  const relayStopped = Boolean(live && !live.running && !live.relayAlive);
+  const browserOpen = live ? live.browserAlive : true;
   const peers = live?.peers ?? 0;
   const localOnly = me.startsWith('127.0.0.1');
   const relayHost = live?.host || run.host;
@@ -92,7 +106,7 @@ export function Room({ run, onLeave }: Props) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      setError('Select the link and press Command C to copy it.');
+      setError(`Select the link and press ${copyShortcut()} to copy it.`);
     }
   }
 
@@ -103,7 +117,7 @@ export function Room({ run, onLeave }: Props) {
       setCopiedAddress(true);
       window.setTimeout(() => setCopiedAddress(false), 1600);
     } catch {
-      setError('Select the address and press Command C to copy it.');
+      setError(`Select the address and press ${copyShortcut()} to copy it.`);
     }
   }
 
@@ -137,12 +151,12 @@ export function Room({ run, onLeave }: Props) {
     <div className="flex flex-col gap-2.5">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h1 className="text-xl font-medium tracking-tight">{run.roomName || 'Room open'}</h1>
+          <h1 className="text-xl font-medium tracking-tight">{roomTitle}</h1>
           <p className="truncate font-mono text-xs text-muted-foreground">{run.room}</p>
         </div>
         <Badge variant={relayReady ? 'default' : 'secondary'} className="shrink-0">
           <Dot on={relayReady} className={relayReady ? 'bg-primary-foreground' : undefined} />
-          {relayReady ? 'Live' : 'Starting'}
+          {relayReady ? 'Live' : relayStopped ? 'Stopped' : 'Starting'}
         </Badge>
       </div>
 
@@ -204,6 +218,8 @@ export function Room({ run, onLeave }: Props) {
             <span className="truncate" title={relayAddress}>
               {relayAddress}
             </span>
+          ) : relayStopped ? (
+            'Stopped'
           ) : (
             'Starting'
           )}
@@ -243,7 +259,11 @@ export function Room({ run, onLeave }: Props) {
         </Button>
       </div>
 
-      <RoomControls open={controlsOpen} onOpenChange={setControlsOpen} />
+      <RoomControls
+        open={controlsOpen}
+        onOpenChange={setControlsOpen}
+        onRoomName={(next) => setRoomTitle(next || 'Room open')}
+      />
     </div>
   );
 }

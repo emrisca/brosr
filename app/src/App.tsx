@@ -99,7 +99,7 @@ export default function App() {
         if ('invite' in state && state.running) {
           setRun(state);
           setStep('room');
-        } else if ('joined' in state) {
+        } else if ('joined' in state && (state.running || state.browserAlive || state.relayReady)) {
           setGuest(state);
           setStep('peer');
         }
@@ -159,6 +159,7 @@ export default function App() {
   // An invite that is answered or withdrawn elsewhere drops off the list here.
   useEffect(() => {
     let live = true;
+    let timer: number | undefined;
     const tick = async () => {
       try {
         const next = await listFriends();
@@ -173,13 +174,14 @@ export default function App() {
         }
       } catch {
         // A failed poll leaves the last banner alone.
+      } finally {
+        if (live) timer = window.setTimeout(tick, 4000);
       }
     };
     tick();
-    const timer = window.setInterval(tick, 4000);
     return () => {
       live = false;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, []);
 
@@ -207,6 +209,7 @@ export default function App() {
   useEffect(() => {
     if (step !== 'welcome') return;
     let live = true;
+    let timer: number | undefined;
     const tick = async () => {
       setDiscovering(true);
       try {
@@ -218,14 +221,16 @@ export default function App() {
       } catch (cause) {
         if (live) setDiscoveryError(cause instanceof Error ? cause.message : String(cause));
       } finally {
-        if (live) setDiscovering(false);
+        if (live) {
+          setDiscovering(false);
+          timer = window.setTimeout(tick, 10000);
+        }
       }
     };
     tick();
-    const timer = window.setInterval(tick, 10000);
     return () => {
       live = false;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [step]);
 
@@ -409,6 +414,7 @@ export default function App() {
                 joined={guest}
                 onLeave={() => {
                   setGuest(null);
+                  setRun(null);
                   setStep('welcome');
                 }}
               />

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Progress } from '@/components/ui/progress';
 import { installUpdate, type Update } from '@/lib/update';
 
 type Props = {
@@ -22,6 +23,13 @@ export function UpdateDialog({ update, open, onLater }: Props) {
   const [installing, setInstalling] = useState(false);
   const [percent, setPercent] = useState<number | null>(null);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!installing) {
+      setError('');
+      setPercent(null);
+    }
+  }, [open, update?.version, installing]);
 
   if (!update) return null;
 
@@ -52,6 +60,10 @@ export function UpdateDialog({ update, open, onLater }: Props) {
             restarts.
           </DialogDescription>
         </DialogHeader>
+
+        {installing && percent !== null ? (
+          <Progress value={percent} aria-label="Update download progress" />
+        ) : null}
 
         {error ? (
           <p role="alert" className="text-xs text-destructive">

@@ -125,14 +125,14 @@ const COMMANDS = {
   },
 
   async status() {
-    const state = await status();
+    const state = await status({ guest: flag('guest') });
     return { ok: true, ...state };
   },
 
   // Bring back the browser for the room that is already open. The relay and the
   // room record stay, so this is not a second room.
   async reopen() {
-    return reopenRoom();
+    return reopenRoom({ guest: flag('guest') });
   },
 
   // The host app reads and changes the room settings through the host tab.

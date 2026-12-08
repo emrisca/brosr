@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { answerInvite, type Invite, type Joined } from '@/lib/host';
@@ -17,11 +17,16 @@ type Props = {
 export function InviteBanner({ invite, browserId, name, onClose, onJoined }: Props) {
   const [busy, setBusy] = useState<'accept' | 'decline' | ''>('');
   const [error, setError] = useState('');
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
+  // Pause auto-dismiss while the user is accepting/declining or reading an
+  // error so launching the browser never unmounts the banner mid-flight.
   useEffect(() => {
-    const timer = window.setTimeout(onClose, 15000);
+    if (busy !== '' || error !== '') return;
+    const timer = window.setTimeout(() => onCloseRef.current(), 15000);
     return () => window.clearTimeout(timer);
-  }, [invite.id]);
+  }, [invite.id, busy, error]);
 
   async function answer(accept: boolean) {
     setBusy(accept ? 'accept' : 'decline');

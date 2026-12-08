@@ -12,8 +12,13 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -37,12 +42,37 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
+      - name: Verify tag matches app version
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.env.TAG;
+            const pkg = JSON.parse(fs.readFileSync("app/package.json", "utf8")).version;
+            const conf = JSON.parse(fs.readFileSync("app/src-tauri/tauri.conf.json", "utf8")).version;
+            const cargo = /^\[package\][\s\S]*?\nversion = "([^"]+)"/m.exec(
+              fs.readFileSync("app/src-tauri/Cargo.toml", "utf8")
+            )?.[1];
+            const expected = `v${pkg}`;
+            if (pkg !== conf || pkg !== cargo || tag !== expected) {
+              console.error(`Tag/version mismatch: tag=${tag} package=${pkg} tauri=${conf} cargo=${cargo}`);
+              process.exit(1);
+            }
+          '
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
+      # Tag refs cannot read caches saved by earlier tags, so release-cache.yml
+      # warms this shared-key on main and tag builds restore read-only without
+      # wasting ~35s saving a tag-scoped cache no future release can read.
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: "brosr-${{ matrix.target }}"
+          save-if: "false"
           workspaces: |
             app/src-tauri
             relay
@@ -99,6 +129,7 @@ jobs:
   updater:
     needs: release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 

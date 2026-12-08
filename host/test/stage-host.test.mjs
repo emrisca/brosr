@@ -308,6 +308,41 @@ test('release workflow publishes atomically via draft release after uploading la
   );
 });
 
+test('release workflow shares target-scoped Rust cache warmed on main and verifies tag version', () => {
+  const releaseYml = fs.readFileSync(releaseWorkflow, 'utf8');
+  const cacheWorkflow = path.join(repo, '.github', 'workflows', 'release-cache.yml');
+  assert.equal(fs.existsSync(cacheWorkflow), true, 'release-cache.yml must exist to warm main caches');
+  const cacheYml = fs.readFileSync(cacheWorkflow, 'utf8');
+
+  const sharedKeyRe = /shared-key:\s*"brosr-\$\{\{\s*matrix\.target\s*\}\}"/;
+  assert.match(releaseYml, sharedKeyRe, 'release.yml must scope rust-cache shared-key by matrix.target');
+  assert.match(cacheYml, sharedKeyRe, 'release-cache.yml must use the exact same shared-key as release.yml');
+  assert.match(
+    releaseYml,
+    /save-if:\s*"false"/,
+    'release.yml must skip writing tag-scoped rust-cache entries that future tags cannot read'
+  );
+  assert.match(
+    cacheYml,
+    /branches:\s*\[main\]/,
+    'release-cache.yml must warm caches on main so future v* tags can restore them'
+  );
+
+  for (const target of [
+    'aarch64-apple-darwin',
+    'x86_64-apple-darwin',
+    'x86_64-pc-windows-msvc',
+  ]) {
+    assert.ok(cacheYml.includes(target), `release-cache.yml must warm ${target}`);
+  }
+
+  const verifyIdx = releaseYml.indexOf('Verify tag matches app version');
+  const buildIdx = releaseYml.indexOf('Build the relay');
+  assert.notEqual(verifyIdx, -1, 'release.yml must verify tag matches app version');
+  assert.equal(verifyIdx < buildIdx, true, 'tag/version verification must run before building');
+  assert.match(releaseYml, /timeout-minutes:/, 'release.yml must bound job runtime with timeout-minutes');
+});
+
 test('windows NSIS hooks and pre-update flow release bundled node.exe and relay locks', () => {
   const conf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
   const hooksRel = conf?.bundle?.windows?.nsis?.installerHooks;

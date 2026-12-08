@@ -192,7 +192,11 @@ export const roomPanel = (action: PanelAction, values: PanelValues = {}) => {
 export const guestPanel = () =>
   host<PanelState>(['panel', '--guest', '--action=status']);
 
-export const status = () => host<Status | GuestStatus | { ok: true; running: false }>(['status']);
+export const status = (guest = false) =>
+  host<Status | GuestStatus | { ok: true; running: false }>([
+    'status',
+    ...(guest ? ['--guest'] : []),
+  ]);
 
 export const stop = () => host<{ ok: true; stopped: boolean }>(['stop']);
 
@@ -320,4 +324,5 @@ export const answerInvite = (id: string, accept: boolean, browser?: string, name
     ...(name?.trim() ? [`--name=${name.trim()}`] : []),
   ]);
 
-export const reopen = () => host<Run | Joined>(['reopen']);
+export const reopen = (guest = false) =>
+  host<Run | Joined>(['reopen', ...(guest ? ['--guest'] : [])]);

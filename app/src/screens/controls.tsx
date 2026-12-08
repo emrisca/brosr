@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -36,6 +36,7 @@ import { cn } from '@/lib/utils';
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onRoomName?: (name: string) => void;
 };
 
 function Toggle({
@@ -102,7 +103,7 @@ function siteLabel(site: string) {
   }
 }
 
-export function RoomControls({ open, onOpenChange }: Props) {
+export function RoomControls({ open, onOpenChange, onRoomName }: Props) {
   const [state, setState] = useState<PanelState | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState('');
@@ -113,28 +114,47 @@ export function RoomControls({ open, onOpenChange }: Props) {
   const [trustDirty, setTrustDirty] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const [logCopied, setLogCopied] = useState(false);
+  const busyRef = useRef(false);
+  const genRef = useRef(0);
+  const onRoomNameRef = useRef(onRoomName);
+  onRoomNameRef.current = onRoomName;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setError('');
+      setNameDirty(false);
+      setTrustDirty(false);
+      setLogOpen(false);
+      return;
+    }
     let live = true;
+    let timer: number | undefined;
     const load = async (first = false) => {
+      if (!first && busyRef.current) {
+        if (live) timer = window.setTimeout(() => load(false), 2500);
+        return;
+      }
+      const seq = ++genRef.current;
       if (first) setLoading(true);
       try {
         const next = await roomPanel('status');
-        if (!live) return;
+        if (!live || seq !== genRef.current) return;
         setState(next);
+        onRoomNameRef.current?.(next.roomName);
         setError('');
       } catch (cause) {
-        if (live) setError(cause instanceof Error ? cause.message : String(cause));
+        if (live && seq === genRef.current) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
       } finally {
         if (live && first) setLoading(false);
+        if (live) timer = window.setTimeout(() => load(false), 2500);
       }
     };
     load(true);
-    const timer = window.setInterval(() => load(false), 2500);
     return () => {
       live = false;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [open]);
 
@@ -149,16 +169,21 @@ export function RoomControls({ open, onOpenChange }: Props) {
   }, [state?.trustTarget, trustDirty]);
 
   async function act(action: PanelAction, values: PanelValues = {}) {
+    busyRef.current = true;
     setBusy(action);
     setError('');
+    const seq = ++genRef.current;
     try {
       const next = await roomPanel(action, values);
-      setState(next);
+      if (seq === genRef.current) setState(next);
       return next;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (seq === genRef.current) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
       return null;
     } finally {
+      busyRef.current = false;
       setBusy('');
     }
   }
@@ -167,7 +192,10 @@ export function RoomControls({ open, onOpenChange }: Props) {
     const value = name.trim();
     if (!value) return setError('Type a room name first.');
     const next = await act('room-name', { value });
-    if (next) setNameDirty(false);
+    if (next) {
+      setNameDirty(false);
+      onRoomName?.(next.roomName);
+    }
   }
 
   async function saveTrust() {
@@ -303,6 +331,12 @@ export function RoomControls({ open, onOpenChange }: Props) {
                     onChange={(event) => {
                       setName(event.currentTarget.value);
                       setNameDirty(true);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && nameDirty && name.trim() && !disabled) {
+                        event.preventDefault();
+                        saveName();
+                      }
                     }}
                     onBlur={() => {
                       if (name.trim() && name.trim() !== state.roomName) saveName();
@@ -489,6 +523,12 @@ export function RoomControls({ open, onOpenChange }: Props) {
                     onChange={(event) => {
                       setTrustUrl(event.currentTarget.value);
                       setTrustDirty(true);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && state.trust && trustDirty && !disabled) {
+                        event.preventDefault();
+                        saveTrust();
+                      }
                     }}
                   />
                   <Button

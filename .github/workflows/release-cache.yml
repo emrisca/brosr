@@ -1,0 +1,72 @@
+# Warms the Rust and npm dependency caches on main so tag builds in release.yml
+# restore precompiled crates instead of compiling ~250+ dependencies from
+# scratch on every release. GitHub Actions isolates tag-scoped caches from one
+# another, so only a cache written on the default branch is readable by future
+# v* tags.
+name: Release cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/package-lock.json"
+      - "app/src-tauri/Cargo.toml"
+      - "app/src-tauri/Cargo.lock"
+      - "relay/Cargo.toml"
+      - "relay/Cargo.lock"
+      - ".github/workflows/release-cache.yml"
+  schedule:
+    # GitHub evicts unused caches after 7 days; refresh every 5 days.
+    - cron: "17 5 */5 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "brosr-${{ matrix.target }}"
+          workspaces: |
+            app/src-tauri
+            relay
+
+      - name: Install and build the frontend
+        working-directory: app
+        run: npm ci && npm run build
+
+      - name: Warm relay dependencies
+        run: cargo build --manifest-path relay/Cargo.toml --release --target ${{ matrix.target }}
+
+      - name: Warm Tauri app dependencies
+        run: cargo build --manifest-path app/src-tauri/Cargo.toml --release --target ${{ matrix.target }}

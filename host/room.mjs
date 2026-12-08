@@ -872,8 +872,8 @@ export async function joinRoom({ url, browser: browserId, name = '' } = {}) {
 // Reopen the browser for a room that is already open. The relay and the room
 // file stay as they are, so this brings the same room, profile and invite back
 // instead of starting a second room. A guest uses its join file the same way.
-export async function reopen() {
-  const run = readRun();
+export async function reopen({ guest = false } = {}) {
+  const run = guest ? null : readRun();
   if (run) {
     if (alive(run.browserPid) || profileAlive(run.profile)) {
       return { ...run, reopened: false, alreadyOpen: true };
@@ -956,7 +956,7 @@ async function guestStatus() {
   return {
     ...join,
     role: 'peer',
-    running: browser || peers > 0,
+    running: browserOpen || peers > 0,
     relayAlive: ready,
     browserAlive: browserOpen,
     relayReady: ready,
@@ -964,7 +964,8 @@ async function guestStatus() {
   };
 }
 
-export async function status() {
+export async function status({ guest = false } = {}) {
+  if (guest) return guestStatus();
   const run = readRun();
   if (!run) return guestStatus();
   const relay = alive(run.relayPid);
@@ -985,7 +986,7 @@ export async function status() {
   const browserOpen = browser || profileAlive(run.profile);
   return {
     ...run,
-    running: relay || browser || peers > 0,
+    running: relay || browserOpen || peers > 0,
     relayAlive: relay,
     browserAlive: browserOpen,
     relayReady: ready,
