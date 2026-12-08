@@ -16,18 +16,19 @@ the one Chromium build a room runs, because it blocks ads and trackers itself. C
 plain Chromium cannot run full uBlock Origin, so a room refuses them and the setup screen says
 why.
 
-Status: `v0.3.59` ships a signed macOS and Windows app (bridge `0.4.15`). Rooms run in Firefox, Zen and Brave.
+Status: `v0.3.60` ships a signed macOS and Windows desktop app with a bundled Node.js runtime and
+Rust relay (bridge `0.4.15`). Rooms run in Firefox, Zen and Brave.
 
 ## Quick start for non-developers
 
 You do not need Node, Rust or a checkout to try Brosr. Take the build for your machine from
-[the latest release](https://github.com/emrisca/brosr/releases/latest) (currently `v0.3.59`):
+[the latest release](https://github.com/emrisca/brosr/releases/latest) (currently `v0.3.60`):
 
 | Machine | File |
 | --- | --- |
-| macOS on Apple silicon | [`Brosr_0.3.59_aarch64.dmg`](https://github.com/emrisca/brosr/releases/download/v0.3.58/Brosr_0.3.59_aarch64.dmg) |
-| macOS on Intel | [`Brosr_0.3.59_x64.dmg`](https://github.com/emrisca/brosr/releases/download/v0.3.58/Brosr_0.3.59_x64.dmg) |
-| Windows, 64-bit | [`Brosr_0.3.59_x64-setup.exe`](https://github.com/emrisca/brosr/releases/download/v0.3.58/Brosr_0.3.59_x64-setup.exe) or [`Brosr_0.3.59_x64_en-US.msi`](https://github.com/emrisca/brosr/releases/download/v0.3.58/Brosr_0.3.59_x64_en-US.msi) |
+| macOS on Apple silicon | [`Brosr_0.3.60_aarch64.dmg`](https://github.com/emrisca/brosr/releases/download/v0.3.60/Brosr_0.3.60_aarch64.dmg) |
+| macOS on Intel | [`Brosr_0.3.60_x64.dmg`](https://github.com/emrisca/brosr/releases/download/v0.3.60/Brosr_0.3.60_x64.dmg) |
+| Windows, 64-bit | [`Brosr_0.3.60_x64-setup.exe`](https://github.com/emrisca/brosr/releases/download/v0.3.60/Brosr_0.3.60_x64-setup.exe) or [`Brosr_0.3.60_x64_en-US.msi`](https://github.com/emrisca/brosr/releases/download/v0.3.60/Brosr_0.3.60_x64_en-US.msi) |
 
 The macOS build carries an ad hoc signature and no notarisation, so the first launch needs one
 extra step. Move Brosr to Applications, try to open it, then allow it in System Settings,
@@ -104,7 +105,7 @@ puts that same tab back in the room. [docs/sync.md](docs/sync.md) has the layer 
 | `core/` | The shared room code: protocol, clock, drift policy, media adapter, cursor overlay, input guards and the client. It holds no socket and no browser API. |
 | `bridge/` | The room extension: background script, content script and room panel. `zen/package.mjs` builds the Firefox XPI and the Chromium folder. |
 | `host/` | The room lifecycle: detect a browser, build a profile, run the relay, open the browser, and answer one JSON line per command. |
-| `app/` | The Brosr app. A Tauri window with a React setup flow that drives `host/cli.mjs`. |
+| `app/` | The Brosr desktop app. A Tauri window with a React interface (tailnet room discovery, friends & invite lobby, host/guest room controls, seasonal themes and in-place updates) that drives `host/cli.mjs` and bundles `resources/node/` and `resources/relay/` in releases. |
 | `spike/` | The M0 harness and the M1, M3 and M4 checks. It downloads its own Firefox. |
 | `zen/` | The older Zen lane: profile setup, the live window and the legacy docked panel. |
 | `relay/` | The Rust axum relay. Full parity with `spike/relay.js`: per-room WebSocket fan-out with empty-room eviction, `/health`, `/stats`, `/status`, HTTP `Range` media serving under `/media/*`, landing and room apps (`/`, `/canvas`, `/notes`, `/chess`), token/loopback-guarded `/docs`, and fixtures. Packaged inside desktop releases under `resources/relay/`. |
@@ -130,8 +131,13 @@ The host lifecycle and relay parity suites run with it in one pass from the repo
 node --test core/test/*.test.mjs host/test/*.test.mjs spike/relay.test.mjs
 ```
 
-To run the Rust axum relay's own unit tests and verify parity against the compiled binary, see
-[relay/README.md](relay/README.md).
+To run the desktop shell's Rust unit tests or verify the Rust axum relay:
+
+```bash
+cargo test --manifest-path app/src-tauri/Cargo.toml
+```
+
+See [relay/README.md](relay/README.md) for the relay's unit tests and parity checks.
 
 ## Check the landing links
 
@@ -211,31 +217,38 @@ skips the add-on pass on a throwaway profile. `zen/README.md` has the detail.
 
 ## Make a release
 
-The app updates from GitHub releases. A tag starts the workflow, and the workflow
-builds the macOS app with the signed updater files.
+The app updates from GitHub releases. Pushing a `v*` tag starts `.github/workflows/release.yml`,
+which verifies the tag matches the app manifests, builds and signs macOS (Apple silicon and Intel)
+and Windows (NSIS `.exe` and `.msi`) bundles with a bundled Node.js runtime and `brosr-relay`,
+keeps the release as a draft until every platform succeeds, attaches a combined `latest.json`, and
+publishes the release atomically. `.github/workflows/release-cache.yml` keeps the Rust and npm
+dependency caches warm on `main` so tag builds restore precompiled crates.
 
 1. Bump the version in every manifest and commit it:
 
    ```bash
-   node app/scripts/release.mjs <version>
+   cd app
+   npm run release <version>
    ```
 
    The script writes `app/package.json`, `app/package-lock.json`,
-   `app/src-tauri/tauri.conf.json`, `Cargo.toml` and `Cargo.lock`, then prints the tag
-   commands.
-2. Tag and push the version it printed:
+   `app/src-tauri/tauri.conf.json`, `app/src-tauri/Cargo.toml` and `app/src-tauri/Cargo.lock`,
+   then prints the commit, tag and push commands.
+2. Commit, tag and push the release:
 
    ```bash
-   git tag v<version>
-   git push origin v<version>
+   git commit -m "Release <version>"
+   git tag -a v<version> -m "Brosr <version>"
+   git push origin HEAD v<version>
    ```
 
-3. Wait for the `release` workflow. It creates the release and attaches the app, the
-   disk image and `latest.json`.
+3. Wait for the `Release` workflow. Once all three platform jobs finish, the `updater` job builds
+   `latest.json`, uploads it, and flips the draft release to published.
 
-The app reads `releases/latest/download/latest.json` on start and every six hours
-after that. A newer version opens the update popup. The install runs in place and
-restarts the app.
+The app reads `releases/latest/download/latest.json` on start, every six hours after that, and on
+demand from Settings. A newer version opens the update popup. Before installing, the app pauses
+background host polls and stops the active room and detached invite lobby so in-place replacement
+succeeds cleanly on Windows and macOS, then restarts into the new build.
 
 The signing key pair lives in `.secrets/brosr-updater.key`, which git ignores. The
 repository secret `TAURI_SIGNING_PRIVATE_KEY` holds the same key. The key has no
