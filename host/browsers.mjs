@@ -662,9 +662,8 @@ export function pinChromeExtension(profile, extensionDir) {
   const ids = dirs.map((dir) => chromeExtensionId(dir));
   prefs.extensions.pinned_extensions = ids;
   fs.writeFileSync(prefsPath, JSON.stringify(prefs));
-  // Seed Cloudflare DNS-over-HTTPS so Chromium enables Encrypted Client Hello
-  // and resolves Watch sites cleanly even behind ISP DNS/SNI filters, while
-  // preserving any explicit user override already in Local State.
+  // Automatic Secure DNS can use the system resolver for MagicDNS names.
+  // Migrate the previous Brosr default in existing room profiles.
   const localStatePath = path.join(profile, 'Local State');
   let localState = {};
   try {
@@ -672,11 +671,11 @@ export function pinChromeExtension(profile, extensionDir) {
   } catch {
     localState = {};
   }
-  if (!localState.dns_over_https || typeof localState.dns_over_https !== 'object') {
-    localState.dns_over_https = {
-      mode: 'secure',
-      templates: 'https://cloudflare-dns.com/dns-query',
-    };
+  const dns = localState.dns_over_https;
+  const previousDefault =
+    dns?.mode === 'secure' && dns.templates === 'https://cloudflare-dns.com/dns-query';
+  if (!dns || typeof dns !== 'object' || previousDefault) {
+    localState.dns_over_https = { mode: 'automatic' };
     fs.writeFileSync(localStatePath, JSON.stringify(localState));
   }
   return { id: ids[0] || null, ids, pinned: ids };
