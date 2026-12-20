@@ -602,7 +602,7 @@ test('a refused start is retried muted, so a gesture-less tab still plays', asyn
   const video = fakeVideo({ currentTime: 0, paused: true });
   video.muted = false;
   video.play = function play() {
-    if (!this.muted) return Promise.reject(new Error('blocked'));
+    if (!this.muted) return Promise.reject(new DOMException('blocked', 'NotAllowedError'));
     this.paused = false;
     this.plays += 1;
     return Promise.resolve();
@@ -789,4 +789,33 @@ test('a genuine user ratechange reports video.playbackRate while ticks keep repo
     rate: 'rate' === 'rate' ? null : sync.reportedRate(),
   });
   assert.equal(userRateState.rate, 1.5);
+});
+
+test('a remote pause consumes one event, then a quick local play and pause both travel', () => {
+  const video = fakeVideo({ paused: false, currentTime: 130 });
+  const sync = new RemoteMediaSync({ document: fakeDoc(video), href: ytHref, hostname: ytHost, now: () => 10100 });
+  sync.handle(echoFrame(false));
+  assert.equal(video.paused, true);
+  assert.equal(sync.consumeEcho('pause'), true);
+  assert.equal(sync.consumeEcho('play'), false);
+  sync.noteLocalAct('play');
+  assert.equal(sync.consumeEcho('pause'), false);
+  sync.handle(echoFrame(false));
+  assert.equal(sync.consumeEcho('pause'), false);
+});
+
+test('a pause interrupting play does not trigger a muted restart', async () => {
+  const video = fakeVideo({ currentTime: 130 });
+  video.play = () => {
+    video.plays++;
+    video.paused = false;
+    return Promise.reject(new DOMException('interrupted', 'AbortError'));
+  };
+  const sync = new RemoteMediaSync({ document: fakeDoc(video), href: ytHref, hostname: ytHost, now: () => 10100 });
+  sync.handle(echoFrame());
+  sync.handle(echoFrame(false));
+  await Promise.resolve();
+  assert.equal(video.plays, 1);
+  assert.equal(video.paused, true);
+  assert.ok(!video.muted);
 });

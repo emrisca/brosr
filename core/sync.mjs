@@ -973,11 +973,18 @@ export function createRoomClient({
     const read = picked ? media.state(picked) : null;
     const known = isHost() ? knownHostMedia(message.key, local) : null;
     const hostRead = read || known;
-    // A host's own play, pause or seek wins for a short window on that film.
+    // A peer can see a new play and pause it within the priority window.
+    // Only the next revision can interrupt playback, never an old pause.
+    const pauseAfterPlay =
+      explicit === 'pause' && message.playing === false &&
+      stats.lastLocalMediaAction?.action === 'play' &&
+      lastMediaActor === peerId && incomingRev === mediaRev + 1;
+    // A host's own play, pause or seek otherwise wins briefly on that film.
     // A host act on a different film (e.g. pausing YouTube before joining a
     // peer's Anidap tab) must not block the joined film's sync reply.
     if (
       isHost() &&
+      !pauseAfterPlay &&
       local - lastHostActAt < HOST_MEDIA_PRIORITY_MS &&
       (!lastHostActKey || message.key === lastHostActKey)
     ) {

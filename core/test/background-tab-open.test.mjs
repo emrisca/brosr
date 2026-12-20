@@ -18,6 +18,7 @@ const source = fs.readFileSync(
 
 function loadBackground({
   sessionGet,
+  sessionSet,
   localGet,
   tabs: seed = [],
   store = {},
@@ -44,7 +45,7 @@ function loadBackground({
     storage: {
       session: {
         get: sessionGet || (async () => saved),
-        set: async (changes) => Object.assign(saved, changes),
+        set: sessionSet || (async (changes) => Object.assign(saved, changes)),
       },
       local: {
         get: localGet || (async () => ({ ...localSaved })),
@@ -639,4 +640,46 @@ test('brosr:room-hello keeps live offers and lets a guest share its own', async 
   // Any room member may offer a tab, so the guest gets a real offer.
   const attempt = await ask(bg.listener, { type: 'brosr:tab-share', tabId: 2, shared: true });
   assert.equal(attempt.ok, true);
+});
+
+test('Live retries a lost pause announcement and never blocks the player on its reply', async () => {
+  const url = 'https://example.org/watch';
+  let attempts = 0;
+  const bg = loadBackground({
+    tabs: [{ id: 1 }, { id: 2, url }],
+    store: { roomTabId: 1, announcedTabs: { 2: url } },
+    onSendMessage: async (_, message) => {
+      if (message.action === 'media') {
+        if (++attempts === 1) throw new Error('room reloading');
+        return new Promise(() => {});
+      }
+      return { ok: true };
+    },
+  });
+  const report = (action) => new Promise(resolve => bg.listener(
+    { type: 'brosr:media-out', state: { key: 'page:' + url, playing: false, action } },
+    { tab: { id: 2, url } }, resolve));
+  await report('pause');
+  await report('tick');
+  assert.equal(attempts, 2);
+  assert.equal(bg.sentMessages.filter(x => x.message.type === 'brosr:media-state').length, 2);
+});
+
+test('a slow first media tab save cannot send an old playing tick after a pause', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const bg = loadBackground({
+    tabs: [{ id: 1 }, { id: 2 }],
+    store: { roomTabId: 1 },
+    sessionSet: async changes => { if (changes.mediaTabKeys) await gate; },
+  });
+  const report = (action) => new Promise(resolve => bg.listener(
+    { type: 'brosr:media-out', state: { key: 'youtube:test', playing: action === 'tick', action } },
+    { tab: { id: 2 } }, resolve));
+  const reports = Promise.all([report('tick'), report('pause')]);
+  await new Promise(resolve => setImmediate(resolve));
+  release();
+  await reports;
+  assert.deepEqual(bg.sentMessages.filter(x => x.message.type === 'brosr:media-state')
+    .map(x => x.message.state.action), ['tick', 'pause']);
 });

@@ -84,8 +84,8 @@ test('a stopped copy comes back from the panel', () => {
 test('a playback report updates an offer in place', () => {
   // The row says playing or paused without re-sending the URL.
   assert.match(background, /action: 'media',/);
-  assert.match(background, /playing: next,/);
-  assert.match(background, /if \(publishedPlaying\.get\(id\) === next\) return false;/);
+  assert.match(background, /action: 'media', key: id, playing,/);
+  assert.match(background, /prior\?\.room === room && prior.playing === playing/);
   assert.match(background, /if \(announced\.has\(from\)\) \{/);
   assert.match(source, /const media = tabMedia\(message\.data\);/);
   assert.match(source, /sharedTabs = noteSharedMedia\(sharedTabs, media\);/);

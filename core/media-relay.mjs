@@ -290,7 +290,9 @@ function setRate(video, rate) {
 function startPlayback(video) {
   const started = video.play();
   if (started && typeof started.catch === 'function') {
-    started.catch(() => {
+    started.catch((error) => {
+      // A pause cancels a pending play with AbortError. Retrying would undo it.
+      if (error?.name !== 'NotAllowedError') return;
       video.muted = true;
       const retry = video.play();
       if (retry && typeof retry.catch === 'function') retry.catch(() => {});
@@ -558,7 +560,20 @@ export class RemoteMediaSync {
 
   markEcho(action, now = this.now()) {
     if (!action || !Object.prototype.hasOwnProperty.call(this.echoUntil, action)) return;
+    if (action === 'play' || action === 'pause') {
+      this.playbackEcho = { action, video: this.video() };
+    }
     this.echoUntil[action] = Math.max(this.echoUntil[action], now + MEDIA_ECHO_MS);
+  }
+
+  // One playback write queues one DOM event. A tick that only observes
+  // the same state must never silence another click.
+  consumeEcho(action) {
+    if (action !== 'play' && action !== 'pause') return this.isEcho(action);
+    const pending = this.playbackEcho;
+    if (!pending || pending.action !== action) return false;
+    this.playbackEcho = null;
+    return pending.video === this.video() && this.isEcho(action);
   }
 
   // Returns true when a DOM media event belongs to a remote mutation we
@@ -726,6 +741,7 @@ export class RemoteMediaSync {
   // Record a genuine local user act so an already-in-flight stale routine tick
   // from the room tab cannot snap the player back before the room processes it.
   noteLocalAct(action, now = this.now()) {
+    if (action === 'play' || action === 'pause') this.playbackEcho = null;
     const video = this.video();
     this.localSeeking = null;
     if (action === 'seek') {

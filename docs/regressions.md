@@ -5,6 +5,9 @@ crosses that boundary does not count.
 
 | Symptom | Cause | Test |
 | --- | --- | --- |
+| Peer pause lost immediately after host play | Host priority filtered even the next pause revision | `core/test/sync.test.mjs`, `scripts/check-media-loopback.mjs` |
+| Fast pauses disappear or restart playback | Reused echo windows and muted retries after cancelled play | `core/test/media-relay.test.mjs`, `core/test/entry-capture.test.mjs` |
+| Live shows a stale playing state | A failed announcement stayed cached and asynchronous reports could overtake one another | `core/test/background-tab-open.test.mjs` |
 | Grant and tab controls do nothing in the app | The app sent `--peerId`, `--allowed` and `--tabId`; the CLI read `--peer`, `--allow` and `--tab` | `core/test/panel.test.mjs`, `host/test/panel-contract.test.mjs` |
 | Brave says the Compaq room site is unreachable | The Brosr profile forced Cloudflare DNS and skipped the Tailscale resolver | `host/test/bookmarks.test.mjs` |
 | Dedicated rooms fail to open or share | Host commands assumed every relay was a local process and every invite used HTTP | `host/test/relay.test.mjs`, `core/test/friends.test.mjs` |

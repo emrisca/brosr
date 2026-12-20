@@ -485,25 +485,27 @@ async function notifyLeft(key) {
 // offer already carries the URL and the title. One frame per change, not one
 // per four-a-second report.
 const publishedPlaying = new Map();
-async function notifyMedia(key, playing) {
-  if (key === undefined || key === null || key === '') return false;
+async function notifyMedia(room, key, playing) {
   const id = String(key);
-  const next = playing === true;
-  if (publishedPlaying.get(id) === next) return false;
-  publishedPlaying.set(id, next);
-  const room = await roomTab();
-  if (!validId(room)) return false;
+  const prior = publishedPlaying.get(id);
+  if (prior?.room === room && prior.playing === playing) return;
+  const change = { room, playing };
+  publishedPlaying.set(id, change);
+  let timer;
   try {
-    await api.tabs.sendMessage(room, {
-      type: 'brosr:tabs-announce',
-      action: 'media',
-      key: id,
-      playing: next,
-    });
-    return true;
+    const reply = await Promise.race([
+      api.tabs.sendMessage(room, {
+        type: 'brosr:tabs-announce', action: 'media', key: id, playing,
+      }),
+      new Promise(resolve => { timer = setTimeout(() => resolve(null), 1200); }),
+    ]);
+    if (reply?.ok) return;
   } catch {
-    return false;
+    // The room may be reloading. Retry on the next sample.
+  } finally {
+    clearTimeout(timer);
   }
+  if (publishedPlaying.get(id) === change) publishedPlaying.delete(id);
 }
 
 async function announceClose(key) {
@@ -1212,13 +1214,11 @@ async function handle(message, sender) {
       key: String(media.key),
       at: Number(media.at) || Date.now(),
     });
-    // A tab this browser shared says whether it plays now, so its row updates
-    // in place instead of waiting for the next URL change.
+    const id = await roomTab();
+    if (!validId(id) || id === from) return { ok: false, reason: 'no-room' };
     if (announced.has(from)) {
-      await notifyMedia(
-        remoteOrigins.get(from) ?? (await publishKey(from)),
-        media.playing === true
-      );
+      // A slow Live tab reply must never hold up a play or pause.
+      void notifyMedia(id, remoteOrigins.get(from) ?? (await publishKey(from)), media.playing === true);
     }
     await loadPrefs();
     if (!prefs.sync) return { ok: true, skipped: 'sync-off' };
@@ -1243,8 +1243,6 @@ async function handle(message, sender) {
       mediaFocus = String(media.key);
       mediaFocusTab = from;
     }
-    const id = await roomTab();
-    if (!validId(id) || id === from) return { ok: false, reason: 'no-room' };
     const outgoing = { type: 'brosr:media-state', state: media };
     if (joinedOrigin !== undefined) outgoing.joinedKey = String(joinedOrigin);
     api.tabs.sendMessage(id, outgoing).catch(() => {});
@@ -1521,8 +1519,23 @@ async function handle(message, sender) {
   return undefined;
 }
 
+// Preserve capture order across asynchronous storage and tab lookups.
+const mediaQueues = new Map();
+function dispatch(message, sender) {
+  const tab = sender?.tab?.id;
+  if (message?.type !== 'brosr:media-out' || !validId(tab)) return handle(message, sender);
+  const run = () => handle(message, sender);
+  const next = (mediaQueues.get(tab) || Promise.resolve()).then(run, run);
+  mediaQueues.set(tab, next);
+  const release = () => {
+    if (mediaQueues.get(tab) === next) mediaQueues.delete(tab);
+  };
+  next.then(release, release);
+  return next;
+}
+
 api.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  handle(message, sender)
+  dispatch(message, sender)
     .then((reply) => {
       if (reply !== undefined) sendResponse(reply);
     })

@@ -35,11 +35,8 @@ test('a peer sends an act and not its own clock', () => {
   // A peer's own sample inside the anchor window pulled the host playhead back
   // and beat the host's play and pause. Only a real act crosses the room.
   assert.match(source, /if \(!hasAct\) return reply\(\{ ok: true, skipped: 'tick' \}\)/);
-  // The echo window names the act the frame caused. A routine tick opens no
-  // window, so a peer's own pause is not kept home by housekeeping.
-  assert.match(source, /const echo = remoteMediaEcho\(result, previous, message\)/);
-  assert.match(source, /if \(echo\) remoteEcho = echo/);
-  assert.match(source, /mediaEchoMatches\(remoteEcho, action\)/);
+  assert.match(source, /remote\.consumeEcho\(action\)/);
+  assert.doesNotMatch(source, /remoteMediaEcho/);
   assert.doesNotMatch(source, /Date\.now\(\) - remoteAppliedAt < 600/);
 });
 
@@ -180,10 +177,8 @@ test('a film waiting for a buffer reports the wait and suppresses its own pause'
   // target. That pause is internal, and the next room tick must not start the
   // film again. The wait also travels as buffering, so same fate can hold the
   // room instead of letting the guest fall behind.
-  const apply = source.slice(source.indexOf('const result = remote.handle(message);'));
-  const body = apply.slice(0, apply.indexOf('const action = message.action'));
-  assert.match(body, /remoteMediaEcho\(result, previous, message\)/);
-  assert.match(body, /if \(echo\) remoteEcho = echo/);
+  assert.match(source, /remote\.consumeEcho\(action\)/);
+  assert.doesNotMatch(source, /remoteMediaEcho/);
   const report = source.slice(source.indexOf('function reportMedia'));
   const reportBody = report.slice(0, report.indexOf('setInterval(reportMedia'));
   assert.match(reportBody, /remote\.bufferWaitActive\(\)[\s\S]*?state\.buffering = true/);

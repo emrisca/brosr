@@ -26,9 +26,7 @@ import {
   filmUrl,
   framePageHref,
   freshState,
-  mediaEchoMatches,
   mediaStateFromDocument,
-  remoteMediaEcho,
   viewerState,
 } from './media-relay.mjs';
 import { openFrame, sealFrame, roomKey } from './seal.mjs';
@@ -466,10 +464,6 @@ async function startPageMedia() {
 
   const notice = new ActionNotice({ document });
   let lastApplied = null;
-  // A frame this tab applies moves its own player, and that player answers
-  // with the action it was told to perform. Only that action is an echo; a
-  // person's pause after a remote seek is a new act and must travel.
-  let remoteEcho = null;
   // A hidden tab throttles its own report timer. The room still sends applies,
   // so the frame that owns the player answers one with its current state.
   let lastHiddenReportAt = 0;
@@ -535,7 +529,6 @@ async function startPageMedia() {
       } else {
         return undefined;
       }
-      remoteEcho = null;
       if (remote.echoUntil && actName in remote.echoUntil) {
         remote.echoUntil[actName] = -Infinity;
       }
@@ -557,10 +550,12 @@ async function startPageMedia() {
         const started = video.play();
         if (started && typeof started.catch === 'function') started.catch(() => {});
         remote.noteLocalAct('play');
+        if (!video.paused) remote.markEcho('play');
         reportMedia('play');
       } else if (actName === 'pause') {
         video.pause();
         remote.noteLocalAct('pause');
+        if (video.paused) remote.markEcho('pause');
         reportMedia('pause');
       }
       const answer = {
@@ -609,16 +604,9 @@ async function startPageMedia() {
     }
     if (message.type !== 'brosr:media-apply') return undefined;
     relay.applies += 1;
-    const previous = lastApplied;
     const result = remote.handle(message);
     relay.last = result;
     publishRelay();
-    // A buffer hold or a room hold pauses the film from inside the relay. That
-    // pause is not a person's act. A seek correction is the same: the seeked
-    // event belongs to the correction. Keep only those actions home, so a real
-    // pause or seek made just after the correction still reaches the room.
-    const echo = remoteMediaEcho(result, previous, message);
-    if (echo) remoteEcho = echo;
     if (!result || !result.ok || result.skipped) {
       lastApplied = null;
       return undefined;
@@ -708,11 +696,7 @@ async function startPageMedia() {
   // other's corrections forever. A different act is this person's, even when
   // it comes just after a correction.
   const act = (action) => {
-    const isEcho =
-      action === 'seek' || action === 'rate'
-        ? remote.isEcho(action)
-        : remote.isEcho(action) || mediaEchoMatches(remoteEcho, action);
-    if (isEcho) {
+    if (remote.consumeEcho(action)) {
       relay.localDrops.echo = (relay.localDrops.echo || 0) + 1;
       relay.lastLocalDrop = { at: Date.now(), action, reason: 'echo' };
       publishRelay();
@@ -732,6 +716,9 @@ async function startPageMedia() {
       (event) => {
         const video = remote.video();
         if (event && event.target && video && event.target !== video) return;
+        // An earlier queued event may describe a state already reversed.
+        if (video && (action === 'play' || action === 'pause') &&
+            (action === 'play') !== (!video.paused && !video.ended)) return;
         act(action);
       },
       true

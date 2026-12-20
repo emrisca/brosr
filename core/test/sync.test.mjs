@@ -1701,3 +1701,18 @@ test('guest rejects spoofed or unsigned snapshot frames and accepts the host one
   assert.equal(hosted.ok, true);
   assert.deepEqual(guest.publish().scrollSites, ['https://vimeo.com']);
 });
+
+test('a peer can pause a just-received host play while stale pauses stay blocked', () => {
+  const host = createRoomClient({
+    role: 'host', peerId: 'host', hostId: 'host', now: () => 1000,
+    send: () => {}, overlay: false, onMedia: () => true,
+  });
+  host.receive(encode({ type: 'hello', peerId: 'brave', name: 'Bob', roomTime: 1000 }), 1000);
+  host.sendHostMedia({ key: KEY, position: 12, playing: true, action: 'play' }, 1000);
+  const pause = rev => host.receive(encode({
+    type: 'media', peerId: 'brave', key: KEY, action: 'pause',
+    position: 12, playing: false, roomTime: 1100, rev,
+  }), 1100);
+  assert.equal(pause(1).ignored, 'host-priority');
+  assert.equal(pause(2).relayed, true);
+});

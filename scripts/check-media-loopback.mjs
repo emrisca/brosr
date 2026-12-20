@@ -380,6 +380,16 @@ async function main() {
       drifts,
     };
     report.steps.playback = stats;
+    if (!process.env.MEDIA_URL) {
+      // Reverse direction quickly enough to exercise the host priority window.
+      for (let cycle = 0; cycle < 3; cycle += 1) {
+        await guest.eval("document.querySelector('video').pause(); true");
+        await until(async () => (await pair()).hostPaused, 'guest pause reaching host', 3000);
+        await host.eval("document.querySelector('video').play().catch(() => {}); true");
+        await until(async () => !(await pair()).guestPaused, 'host resume reaching guest', 3000);
+      }
+      report.steps.pauseCycles = 3;
+    }
     report.steps.counters = (await guest.sample()).relay;
     await host.eval("document.querySelector('video').pause(); true").catch(() => {});
     if (stats.max > DRIFT_LIMIT) {
