@@ -84,7 +84,7 @@ function roomFrom(value) {
   try {
     const link = new URL(url);
     const linkHost = link.hostname.replace(/^\[|\]$/g, '');
-    if (link.protocol !== 'http:' || !isAllowedHost(linkHost)) return null;
+    if (!['http:', 'https:'].includes(link.protocol) || !isAllowedHost(linkHost)) return null;
   } catch {
     return null;
   }

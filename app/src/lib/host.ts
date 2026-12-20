@@ -63,7 +63,8 @@ export type Run = {
   url: string;
   invite: string;
   profile: string;
-  relayPid: number;
+  relayPid: number | null;
+  protocol?: 'http:' | 'https:';
   browserPid: number;
   bridge: { file: string; built: boolean; version: string | null };
   extensions: number;

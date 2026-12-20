@@ -1,0 +1,15 @@
+**
+!relay/
+!relay/Cargo.toml
+!relay/Cargo.lock
+!relay/src/
+!relay/src/**
+!landing/
+!landing/**
+!assets/
+!assets/**
+!spike/
+!spike/fixtures/
+!spike/fixtures/**
+**/.DS_Store
+**/.syncthing.*.tmp

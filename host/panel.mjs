@@ -4,7 +4,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { formatAddress } from '../core/friends.mjs';
+import { relayOrigin, relaySocket } from './relay.mjs';
 import { PANEL_APP, PANEL_PEER, openPanelPayload, sealPanelPayload } from '../core/panel.mjs';
 import { decode, encode } from '../core/protocol.mjs';
 import { openFrame, roomKey, sealFrame } from '../core/seal.mjs';
@@ -105,7 +105,6 @@ export async function panelCommand({ action = 'status', ...params } = {}, { gues
         : 'Open a room before using its controls.'
     );
   }
-  const host = record.host === '0.0.0.0' ? '127.0.0.1' : record.host || '127.0.0.1';
   const requestId = crypto.randomUUID();
   const inviteKey = (() => {
     try {
@@ -115,9 +114,11 @@ export async function panelCommand({ action = 'status', ...params } = {}, { gues
     }
   })();
   const key = inviteKey ? await roomKey(inviteKey) : null;
-  const url =
-    `ws://${formatAddress(host, record.port)}/room` +
-    `?room=${encodeURIComponent(record.room)}&role=panel&peer=${PANEL_PEER}`;
+  const url = relaySocket(relayOrigin(record), {
+    room: record.room,
+    role: 'panel',
+    peer: PANEL_PEER,
+  });
   const plain = encode({
     type: 'app',
     peerId: PANEL_PEER,

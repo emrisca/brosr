@@ -113,6 +113,12 @@ puts that same tab back in the room. [docs/sync.md](docs/sync.md) has the layer 
 | `docs/m0-results.md` | What the M0 spike measured. |
 | `assets/` | The Brosr app icon. `brosr-icon.svg` is the source, and `node assets/render-icon.mjs` draws the 1024 pixel `brosr-icon.png` from it. The 16 to 256 pixel copies feed the extension manifest and the app surfaces only. `node assets/icons.mjs` rebuilds the copies and `brosr.ico`. `assets/windows-shortcut.ps1` writes a Windows shortcut and tile from that ICO. |
 
+## Host a dedicated relay
+
+Brosr tries the Compaq relay when you start a room, then starts a local relay if
+the secure WebSocket cannot connect within 650 ms. The
+[self-hosting guide](docs/self-hosting-relay.md) covers Docker, Caddy and relay overrides.
+
 ## Check the core
 
 `core/` has no dependencies. It runs in Node and in a content script.

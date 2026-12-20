@@ -788,6 +788,8 @@ export async function start() {
         roomName: params.get('rname') || 'Room',
         bias: Number(params.get('bias') || 0),
         relayPort: params.get('relay') || '8787',
+        // Keep the secure relay origin when this tab follows a room navigation.
+        relayOrigin: location.protocol === 'https:' ? location.origin : null,
         // The key travels in the fragment. sessionStorage keeps it across the
         // navigation a peer follows, so the next page stays sealed.
         key: params.get('k') || hashParams.get('k') || null,
@@ -1883,7 +1885,10 @@ export async function start() {
 
   // A LAN room reaches the relay on the page's own hostname. relay= still
   // carries the port, because the jitter proxy listens on 8788.
-  const relayHost = location.hostname || '127.0.0.1';
+  const relayOrigin = config.relayOrigin
+    ? new URL(config.relayOrigin)
+    : new URL(`http://${location.hostname || '127.0.0.1'}:${relayPort}`);
+  relayOrigin.protocol = config.relayOrigin ? 'wss:' : 'ws:';
 
   // The invite carries the key in the fragment. A room with a key refuses to
   // run in the clear, because a silent downgrade is worse than no room.
@@ -1916,7 +1921,7 @@ export async function start() {
 
   const connect = () => {
     socket = new WebSocket(
-      `ws://${relayHost}:${relayPort}/room?room=${encodeURIComponent(room)}&role=${encodeURIComponent(role)}&peer=${encodeURIComponent(peerId)}`
+      `${relayOrigin.origin}/room?room=${encodeURIComponent(room)}&role=${encodeURIComponent(role)}&peer=${encodeURIComponent(peerId)}`
     );
     // A sealed frame arrives as binary. An unsealed frame in a sealed room is a
     // bug or an attack, so it is dropped rather than trusted.

@@ -90,7 +90,7 @@ test('an invite link to a public host or with no key is refused', () => {
     /no room key/
   );
   assert.throws(() => parseInviteLink('http://127.0.0.1:8788/room-b.html#k=abc'), /no room/);
-  assert.throws(() => parseInviteLink('https://127.0.0.1:8788/room-b.html?room=r#k=abc'), /uses http/);
+  assert.throws(() => parseInviteLink('https://example.com/?room=r#k=abc'), /not a loopback/);
 });
 
 test('an invite round trips, and a mismatched sender is refused', () => {
@@ -127,4 +127,17 @@ test('a name with only spaces falls back to the sender address', () => {
     url: 'http://127.0.0.1:8788/room-b.html?room=room-abc&relay=8788#k=abc123',
   });
   assert.equal(invite.name, '127.0.0.1');
+});
+
+
+test('a dedicated HTTPS relay can differ from the sender and uses the page port', () => {
+  const url = 'https://relay.example.ts.net/?room=room-abc#k=abc';
+  const invite = makeInvite({ from: '100.64.0.7:8790', url });
+  assert.equal(validateInvite(invite).url, url);
+  assert.equal(parseInviteLink(url).relayPort, 443);
+  assert.equal(parseInviteLink(url).protocol, 'https:');
+  assert.throws(
+    () => parseInviteLink('https://relay.example.ts.net:8452/?room=r&relay=8787#k=abc'),
+    /must use the page port/
+  );
 });

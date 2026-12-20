@@ -94,6 +94,7 @@ struct App {
     media: PathBuf,
     docs_dir: PathBuf,
     docs_token: String,
+    docs_disabled: bool,
 }
 
 impl App {
@@ -132,6 +133,7 @@ impl App {
             media: dir("MEDIA", "../spike/.runtime"),
             docs_dir: dir("BROSR_DOCS_DIR", "../spike/.runtime/docs"),
             docs_token: env::var("BROSR_DOCS_TOKEN").unwrap_or_default(),
+            docs_disabled: env::var("BROSR_DOCS_DISABLED").as_deref() == Ok("1"),
         }
     }
 
@@ -373,6 +375,9 @@ fn is_loopback(ip: IpAddr) -> bool {
 }
 
 fn docs_allowed(app: &App, addr: SocketAddr, query: &HashMap<String, String>) -> bool {
+    if app.docs_disabled {
+        return false;
+    }
     if !app.docs_token.is_empty() {
         return query
             .get("token")
@@ -1009,6 +1014,7 @@ mod tests {
             media,
             docs_dir,
             docs_token: docs_token.to_string(),
+            docs_disabled: false,
         })
     }
 

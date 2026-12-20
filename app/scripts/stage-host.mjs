@@ -90,6 +90,7 @@ const nodeName =
 const FILES = [
   'host/cli.mjs',
   'host/room.mjs',
+  'host/relay.mjs',
   'host/panel.mjs',
   // The panel reads the sync report through this loader, which survives the
   // module type app/package.json puts on the staged tree.

@@ -6,6 +6,7 @@ crosses that boundary does not count.
 | Symptom | Cause | Test |
 | --- | --- | --- |
 | Grant and tab controls do nothing in the app | The app sent `--peerId`, `--allowed` and `--tabId`; the CLI read `--peer`, `--allow` and `--tab` | `core/test/panel.test.mjs`, `host/test/panel-contract.test.mjs` |
+| Dedicated rooms fail to open or share | Host commands assumed every relay was a local process and every invite used HTTP | `host/test/relay.test.mjs`, `core/test/friends.test.mjs` |
 | The room panel stays blank | The panel waited for the optional film-tab read before drawing the room | `core/test/panel.test.mjs` |
 | A video-less frame answers the film read | Every frame answered `brosr:relay-reading` and a frame without a video won | `core/test/panel.test.mjs`, `core/test/film-owner.test.mjs` |
 | A guest runs an old bridge and looks out of sync | The bridge version never travelled with the room | `core/test/panel.test.mjs`, `zen/check-chrome.mjs` |

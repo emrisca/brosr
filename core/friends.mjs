@@ -167,7 +167,7 @@ export function normalizeAddress(value, { port = DEFAULT_LOBBY_PORT } = {}) {
   return formatAddress(checkHost(host), chosen);
 }
 
-// A room link as the relay writes it: http, one room, a relay port and the
+// A local HTTP or dedicated HTTPS room link with one room, a relay port and the
 // room key in the fragment. The key never travels to a lobby, so a stored
 // invite is the only place it sits outside the browser.
 export function parseInviteLink(link) {
@@ -177,19 +177,25 @@ export function parseInviteLink(link) {
   } catch {
     fail('the invite is not a URL');
   }
-  if (url.protocol !== 'http:') fail('an invite link uses http on the local network');
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    fail('an invite link uses HTTP or HTTPS');
+  }
+  if (url.username || url.password) fail('an invite link carries no credentials');
   const host = checkHost(url.hostname);
   const room = url.searchParams.get('room');
   if (!room) fail('the invite names no room');
   const key = new URLSearchParams(url.hash.replace(/^#/, '')).get('k');
   if (!key) fail('the invite has no room key in its fragment');
   const relayText = url.searchParams.get('relay') || url.port;
-  const relayPort = relayText ? Number(relayText) : 80;
+  const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80;
+  const relayPort = relayText ? Number(relayText) : port;
+  if (url.protocol === 'https:' && relayPort !== port) fail('an HTTPS invite must use the page port');
   checkPort(relayPort);
   return {
     url: url.toString(),
     host,
-    port: url.port ? Number(url.port) : 80,
+    port,
+    protocol: url.protocol,
     relayPort,
     room,
     key,
@@ -210,9 +216,8 @@ function cleanName(value, fallback = '') {
   return text ? text.slice(0, 64) : fallback;
 }
 
-// One invite, checked before it is stored or sent. The link host and the
-// sender host must agree, because an invite that names one machine and points
-// at another is either a mistake or an attempt to move the key elsewhere.
+// A local relay belongs to its sender. A dedicated HTTPS relay has its own
+// address while the sender keeps a separate lobby for replies.
 export function validateInvite(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     fail('an invite must be an object');
@@ -221,7 +226,7 @@ export function validateInvite(value) {
   if (!/^invite-[a-f0-9]{8,32}$/.test(id)) fail('an invite needs an id');
   const from = normalizeAddress(value.from);
   const link = parseInviteLink(value.url);
-  if (link.host !== splitAddress(from).host) {
+  if (link.protocol === 'http:' && link.host !== splitAddress(from).host) {
     fail('the invite link and its sender name different hosts');
   }
   const createdAt = Number(value.createdAt);

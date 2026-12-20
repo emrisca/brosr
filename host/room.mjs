@@ -16,6 +16,7 @@ import { holdChrome } from './chrome-hold.mjs';
 import { blockerCopy, stageBlocker } from './blockers.mjs';
 import { pstreamCopy, stagePStream, why } from './pstream.mjs';
 import { bindHost } from './friends.mjs';
+import { dedicatedRelay, relayStatus } from './relay.mjs';
 import { formatAddress, parseInviteLink } from '../core/friends.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -128,37 +129,6 @@ function relayReady(port, host = '127.0.0.1') {
     );
     request.on('timeout', () => request.destroy());
     request.on('error', () => resolve(false));
-  });
-}
-
-// The room count the app shows comes from the relay itself, so a peer that
-// left is gone on the next poll. A relay that cannot answer reads as zero.
-function relayStatus(port, room, host = '127.0.0.1') {
-  return new Promise((resolve) => {
-    const request = http.get(
-      {
-        host,
-        port,
-        path: `/status?room=${encodeURIComponent(room)}`,
-        timeout: 800,
-      },
-      (response) => {
-        let body = '';
-        response.setEncoding('utf8');
-        response.on('data', (chunk) => {
-          body += chunk;
-        });
-        response.on('end', () => {
-          try {
-            resolve(JSON.parse(body));
-          } catch {
-            resolve(null);
-          }
-        });
-      }
-    );
-    request.on('timeout', () => request.destroy());
-    request.on('error', () => resolve(null));
   });
 }
 
@@ -323,6 +293,7 @@ export function roomId() {
 export function roomUrl({
   host = '127.0.0.1',
   port,
+  protocol = 'http:',
   room,
   key,
   name,
@@ -336,7 +307,7 @@ export function roomUrl({
 }) {
   // The landing page is the front door of a room. The room params below are
   // what mark it as the room tab, so no second fixture page is needed.
-  const url = new URL(`http://${formatAddress(host, port)}/`);
+  const url = new URL(`${protocol}//${formatAddress(host, port)}/`);
   url.searchParams.set('role', role);
   url.searchParams.set('room', room);
   url.searchParams.set('peer', peer);
@@ -372,10 +343,11 @@ export function guestId() {
   return `guest-${[...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`;
 }
 
-export function guestInvite({ host = '127.0.0.1', port, room, key, name = 'Guest', roomName = 'Room' }) {
+export function guestInvite({ host = '127.0.0.1', port, protocol, room, key, name = 'Guest', roomName = 'Room' }) {
   return roomUrl({
     host,
     port,
+    protocol,
     room,
     key,
     name,
@@ -626,9 +598,7 @@ export async function start(options = {}) {
   // Each leg is timed, because the whole wait is the sum of three steps and the
   // report says which one cost the time.
   const began = Date.now();
-  const host = bindHost();
   const browser = find(options.browser);
-  const port = Number(options.port) || (await freePort(8787, host));
   const room = options.room || roomId();
   const name = options.name || 'Host';
   const roomName = options.roomName || 'Room';
@@ -653,30 +623,44 @@ export async function start(options = {}) {
     };
   }
 
-  // The relay does not read the profile, so it boots while the profile is
-  // written. A cold first run then costs the larger of the two legs, not both.
-  const relaySpec = relayLaunch({ host, port, docsDir, docsToken });
-  const relay = spawn(relaySpec.command, relaySpec.args, {
-    cwd: ROOT,
-    env: { ...process.env, ...relaySpec.env },
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
+  // Check the dedicated relay while the browser profile is being prepared.
+  const relayChoice = dedicatedRelay(options.relayUrl ?? (options.port ? 'local' : undefined), room);
+  const preparation = prepare({ browser: browser.id }).then((prepared) => ({
+    prepared,
+    preparedAt: Date.now(),
+  }));
+  let relayPid = null;
+  const selection = relayChoice.then(async (remote) => {
+    if (remote) return remote;
+    const host = bindHost();
+    const port = Number(options.port) || (await freePort(8787, host));
+    const spec = relayLaunch({ host, port, docsDir, docsToken });
+    const relay = spawn(spec.command, spec.args, {
+      cwd: ROOT,
+      env: { ...process.env, ...spec.env },
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    await new Promise((resolve, reject) => {
+      relay.once('spawn', resolve);
+      relay.once('error', reject);
+    });
+    relay.unref();
+    relayPid = relay.pid;
+    return { host, port, protocol: 'http:' };
   });
-  relay.unref();
-
-  let prepared;
-  try {
-    prepared = await prepare({ browser: browser.id });
-  } catch (error) {
-    killTree(relay.pid);
-    throw error;
+  const [profileResult, relayResult] = await Promise.allSettled([preparation, selection]);
+  const failed = [profileResult, relayResult].find((result) => result.status === 'rejected');
+  if (failed) {
+    killTree(relayPid);
+    throw failed.reason;
   }
-  const preparedAt = Date.now();
-
-  const ready = await waitForRelay(port, host);
-  if (!ready) {
-    killTree(relay.pid);
+  const { prepared, preparedAt } = profileResult.value;
+  const { host, port, protocol } = relayResult.value;
+  const remote = protocol === 'https:';
+  if (!remote && (!relayPid || !(await waitForRelay(port, host)))) {
+    killTree(relayPid);
     throw new Error(`the relay did not answer on port ${port}`);
   }
   const relayAt = Date.now();
@@ -684,13 +668,14 @@ export async function start(options = {}) {
   const url = roomUrl({
     host,
     port,
+    protocol,
     room,
     key,
     name,
     roomName,
     panelToken,
     trust,
-    docs: docsToken,
+    docs: remote ? null : docsToken,
   });
   const args = launchArgs(browser, {
     profile: prepared.profile,
@@ -699,7 +684,10 @@ export async function start(options = {}) {
     extension: prepared.extensionDirs || prepared.extension || null,
     remotePort: trust ? trust.debugPort || trust.port : null,
   });
-  const launched = await launch(browser, args, prepared.extensionDirs || []);
+  const launched = await launch(browser, args, prepared.extensionDirs || []).catch((error) => {
+    killTree(relayPid);
+    throw error;
+  });
   const launchedAt = Date.now();
 
   // The helper waits for the room tab, then binds its listener only when the
@@ -715,12 +703,13 @@ export async function start(options = {}) {
     name,
     host,
     port,
+    protocol,
     docsDir,
     url,
     panelToken,
-    invite: guestInvite({ host, port, room, key, roomName }),
+    invite: guestInvite({ host, port, protocol, room, key, roomName }),
     profile: prepared.profile,
-    relayPid: relay.pid,
+    relayPid,
     browserPid: launched.pid,
     // The helper that holds the devtools pipe on a branded Chrome. It exits
     // with the window, and stop closes it with the window.
@@ -857,6 +846,7 @@ export async function joinRoom({ url, browser: browserId, name = '' } = {}) {
     roomName: link.roomName || 'Room',
     host: link.host,
     port: link.relayPort,
+    protocol: link.protocol,
     url: openUrl.toString(),
     name: guestName,
     peer,
@@ -879,7 +869,9 @@ export async function reopen({ guest = false } = {}) {
       return { ...run, reopened: false, alreadyOpen: true };
     }
     const host = run.host || '127.0.0.1';
-    const ready = alive(run.relayPid) && (await relayReady(run.port, host));
+    const ready = run.protocol === 'https:'
+      ? await relayStatus(run)
+      : alive(run.relayPid) && (await relayReady(run.port, host));
     if (!ready) throw new Error('The room relay is closed. Start a new room.');
     const browser = find(run.browser.id);
     const prepared = await prepare({ browser: browser.id });
@@ -944,8 +936,8 @@ async function guestStatus() {
   const join = readJoin();
   if (!join) return { ok: true, running: false };
   const browser = alive(join.browserPid);
-  const ready = await relayReady(join.port, join.host);
-  const link = ready ? await relayStatus(join.port, join.room, join.host) : null;
+  const link = await relayStatus(join);
+  const ready = Boolean(link);
   // The app counts people. A relay that has the distinct count reports it, and
   // an older relay only has sockets, which is the closest number it can give.
   const peers = link ? (Number.isFinite(link.people) ? link.people : link.peers) : 0;
@@ -968,11 +960,11 @@ export async function status({ guest = false } = {}) {
   if (guest) return guestStatus();
   const run = readRun();
   if (!run) return guestStatus();
-  const relay = alive(run.relayPid);
+  const remote = run.protocol === 'https:';
+  const localAlive = alive(run.relayPid);
   const browser = alive(run.browserPid);
-  const host = run.host || '127.0.0.1';
-  const ready = relay ? await relayReady(run.port, host) : false;
-  const link = ready ? await relayStatus(run.port, run.room, host) : null;
+  const link = remote || localAlive ? await relayStatus(run) : null;
+  const ready = Boolean(link);
   const peers = link ? (Number.isFinite(link.people) ? link.people : link.peers) : 0;
   // The first peer proves the page loaded and the bridge ran. That wait is the
   // start time a person feels, so it is recorded once and kept for the order.
@@ -986,8 +978,8 @@ export async function status({ guest = false } = {}) {
   const browserOpen = browser || profileAlive(run.profile);
   return {
     ...run,
-    running: relay || browserOpen || peers > 0,
-    relayAlive: relay,
+    running: localAlive || browserOpen || peers > 0,
+    relayAlive: remote ? ready : localAlive,
     browserAlive: browserOpen,
     relayReady: ready,
     peers,

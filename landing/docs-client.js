@@ -8,6 +8,7 @@
   const hash = new URLSearchParams(location.hash.replace(/^#/, ''));
   const token = hash.get('dt') || '';
   const host = params.get('role') === 'host';
+  if (location.protocol === 'https:' && !token) return;
 
   function href(pathname, query) {
     const target = new URL(pathname, location.origin);

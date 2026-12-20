@@ -1,0 +1,8 @@
+services:
+  relay:
+    build:
+      context: .
+      dockerfile: relay/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${BROSR_BIND_IP:-127.0.0.1}:${BROSR_BIND_PORT:-8787}:8787"

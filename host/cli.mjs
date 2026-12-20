@@ -99,6 +99,7 @@ const COMMANDS = {
       room: arg('room') || undefined,
       roomName: arg('room-name') || 'Room',
       name: arg('name') || 'Host',
+      relayUrl: arg('relay-url') || undefined,
       port: arg('port') ? Number(arg('port')) : undefined,
       headless: flag('headless'),
       trusted: flag('trusted'),

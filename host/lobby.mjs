@@ -14,6 +14,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { formatAddress, isAllowedHost, isLoopbackHost, isTailnetHost } from '../core/friends.mjs';
 import { addInvite, lobbyBinds, LOBBY_PORT, readInvites, STATE } from './friends.mjs';
+import { relayStatus } from './relay.mjs';
 
 const LOBBY_FILE = path.join(STATE, 'lobby.json');
 const ROOM_FILE = path.join(STATE, 'room.json');
@@ -110,36 +111,6 @@ function readRun() {
   } catch {
     return null;
   }
-}
-
-function relayStatus(run) {
-  return new Promise((resolve) => {
-    const host = run.host === '0.0.0.0' ? '127.0.0.1' : run.host;
-    const request = http.get(
-      {
-        host,
-        port: run.port,
-        path: `/status?room=${encodeURIComponent(run.room)}`,
-        timeout: 700,
-      },
-      (response) => {
-        let body = '';
-        response.setEncoding('utf8');
-        response.on('data', (chunk) => {
-          body += chunk;
-        });
-        response.on('end', () => {
-          try {
-            resolve(JSON.parse(body));
-          } catch {
-            resolve(null);
-          }
-        });
-      }
-    );
-    request.on('timeout', () => request.destroy());
-    request.on('error', () => resolve(null));
-  });
 }
 
 // A room is advertised only while its relay answers. The room file can outlive
