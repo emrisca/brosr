@@ -1093,3 +1093,53 @@ async function start() {
 }
 
 start();
+
+// --- Server + local note snippet snapshot & presence heartbeat ---
+(function () {
+  var roomId = typeof ROOM === 'string' ? ROOM : 'default';
+  var peerId = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).slice(0, 8);
+  var key = 'brosr_notes_preview_' + roomId;
+  var lastSig = '';
+
+  function getDisplayName() {
+    try {
+      var p = new URLSearchParams(location.search).get('name');
+      if (p && p.trim()) return p.trim().slice(0, 24);
+    } catch (e) {}
+    return 'Guest';
+  }
+
+  function saveNote(force) {
+    try {
+      var title = typeof nameInput !== 'undefined' && nameInput ? (nameInput.value || '').trim() : '';
+      var text = typeof editor !== 'undefined' && editor ? (editor.innerText || editor.textContent || '').trim().slice(0, 260) : '';
+      var payload = { title: title, text: text, at: Date.now() };
+      localStorage.setItem(key, JSON.stringify(payload));
+      var sig = title + '|' + text;
+      if (force || sig !== lastSig) {
+        lastSig = sig;
+        fetch('/space/preview/notes/' + encodeURIComponent(roomId), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          keepalive: true,
+        }).catch(function () {});
+      }
+    } catch (e) {}
+  }
+
+  function heartbeat(leave) {
+    fetch('/space/presence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: roomId, peerId: peerId, name: getDisplayName(), kind: 'notes', leave: Boolean(leave) }),
+      keepalive: true,
+    }).catch(function () {});
+  }
+
+  heartbeat(false);
+  setInterval(function () { saveNote(false); }, 2500);
+  setInterval(function () { heartbeat(false); }, 6000);
+  window.addEventListener('beforeunload', function () { saveNote(true); heartbeat(true); });
+  window.addEventListener('pagehide', function () { saveNote(true); heartbeat(true); });
+})();

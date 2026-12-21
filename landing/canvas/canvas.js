@@ -3264,3 +3264,134 @@ sendHere();
 setInterval(sendHere, HERE_MS);
 connect();
 startDocuments();
+
+// --- Per-room server + localStorage persistence & presence heartbeat ---
+(function () {
+  var roomId = typeof ROOM === 'string' ? ROOM : 'default';
+  var peerId = (typeof PEER === 'string' ? PEER : Math.random().toString(36).slice(2, 10));
+  var stateKey = 'brosr_canvas_state_' + roomId;
+  var thumbKey = 'brosr_canvas_preview_' + roomId;
+  var restored = false;
+  var lastPushSig = '';
+
+  function getDisplayName() {
+    try {
+      var p = new URLSearchParams(location.search).get('name');
+      if (p && p.trim()) return p.trim().slice(0, 24);
+      if (typeof nameInput !== 'undefined' && nameInput && nameInput.value && nameInput.value.trim()) return nameInput.value.trim().slice(0, 24);
+      var s = localStorage.getItem('brosr.canvas.name');
+      if (s && s.trim()) return s.trim().slice(0, 24);
+    } catch (e) {}
+    return 'Guest';
+  }
+
+  function hasContent() {
+    try {
+      return typeof state !== 'undefined' && Array.isArray(state.layers) &&
+        state.layers.some(function (l) {
+          return (l.strokes && l.strokes.length > 0) || (l.images && l.images.length > 0);
+        });
+    } catch (e) { return false; }
+  }
+
+  function applyIfValid(saved) {
+    if (!saved || !saved.body || !Array.isArray(saved.body.layers)) return false;
+    var ok = saved.body.layers.some(function (l) {
+      return (l && Array.isArray(l.strokes) && l.strokes.length > 0) ||
+             (l && Array.isArray(l.images) && l.images.length > 0);
+    });
+    if (!ok) return false;
+    if (typeof applyDocument === 'function' && !hasContent()) {
+      applyDocument(saved);
+      restored = true;
+      return true;
+    }
+    return false;
+  }
+
+  function restore() {
+    if (restored) return;
+    try {
+      var raw = localStorage.getItem(stateKey);
+      if (raw && applyIfValid(JSON.parse(raw))) return;
+    } catch (e) {}
+    // Fallback to server-backed room state (syncs drawings across devices!)
+    fetch('/space/preview/canvas/' + encodeURIComponent(roomId), { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (d && d.entry && d.entry.state) {
+          if (applyIfValid(d.entry.state)) {
+            try { localStorage.setItem(stateKey, JSON.stringify(d.entry.state)); } catch (e) {}
+          }
+        }
+      })
+      .catch(function () {});
+  }
+
+  function makeThumb() {
+    try {
+      if (typeof canvas === 'undefined' || !canvas || !canvas.width || !canvas.height) return null;
+      var tw = 320;
+      var th = Math.round(tw * (canvas.height / canvas.width));
+      var off = document.createElement('canvas');
+      off.width = tw;
+      off.height = th;
+      var ctx = off.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, tw, th);
+      ctx.drawImage(canvas, 0, 0, tw, th);
+      return off.toDataURL('image/jpeg', 0.72);
+    } catch (e) { return null; }
+  }
+
+  function saveAll(forcePush) {
+    try {
+      if (typeof docBody !== 'function' || !hasContent()) return;
+      var record = {
+        id: (typeof docs !== 'undefined' && docs.active) ? docs.active : ('local-' + roomId),
+        name: (typeof docs !== 'undefined' && docs.name) ? docs.name : 'Canvas',
+        at: Date.now(),
+        stored: true,
+        hidden: false,
+        body: docBody(),
+      };
+      localStorage.setItem(stateKey, JSON.stringify(record));
+      var thumb = makeThumb();
+      if (thumb) localStorage.setItem(thumbKey, thumb);
+      var sig = record.body.layers.map(function (l) {
+        return (l.strokes ? l.strokes.length : 0) + ':' + (l.images ? l.images.length : 0);
+      }).join('|') + ':' + (thumb ? thumb.length : 0);
+      if (forcePush || sig !== lastPushSig) {
+        lastPushSig = sig;
+        fetch('/space/preview/canvas/' + encodeURIComponent(roomId), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ thumb: thumb, state: record }),
+          keepalive: true,
+        }).catch(function () {});
+      }
+    } catch (e) {}
+  }
+
+  function heartbeat(leave) {
+    try {
+      fetch('/space/presence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId: roomId, peerId: peerId, name: getDisplayName(), kind: 'canvas', leave: Boolean(leave) }),
+        keepalive: true,
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
+  restore();
+  setTimeout(restore, 300);
+  setTimeout(restore, 1000);
+  heartbeat(false);
+  setInterval(function () { saveAll(false); }, 2000);
+  setInterval(function () { heartbeat(false); }, 6000);
+  window.addEventListener('pointerup', function () { setTimeout(function () { saveAll(false); }, 150); });
+  window.addEventListener('beforeunload', function () { saveAll(true); heartbeat(true); });
+  window.addEventListener('pagehide', function () { saveAll(true); heartbeat(true); });
+  window.addEventListener('visibilitychange', function () { if (document.hidden) saveAll(true); });
+})();

@@ -1042,3 +1042,61 @@ function sideName(color) {
 function other(color) {
   return color === 'w' ? 'b' : 'w';
 }
+
+// --- Server + local board snapshot & presence heartbeat ---
+(function () {
+  var roomId = typeof ROOM === 'string' ? ROOM : 'default';
+  var peerId = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)).slice(0, 8);
+  var key = 'brosr_chess_preview_' + roomId;
+  var lastSig = '';
+
+  function getDisplayName() {
+    try {
+      var p = new URLSearchParams(location.search).get('name');
+      if (p && p.trim()) return p.trim().slice(0, 24);
+    } catch (e) {}
+    return 'Guest';
+  }
+
+  function saveChess(force) {
+    try {
+      if (typeof boardEl === 'undefined' || !boardEl) return;
+      var cells = [];
+      boardEl.querySelectorAll('.square, [data-square]').forEach(function (el) {
+        var sq = el.dataset && el.dataset.square ? el.dataset.square : '';
+        var piece = el.querySelector('.piece, span, img');
+        var txt = (el.textContent || '').trim().slice(0, 2);
+        if (sq) cells.push([sq, piece ? (piece.textContent || txt).trim().slice(0, 2) : '']);
+      });
+      var status = typeof statusEl !== 'undefined' && statusEl ? (statusEl.textContent || '').trim() : '';
+      var moves = typeof moveCountEl !== 'undefined' && moveCountEl ? (moveCountEl.textContent || '').trim() : '';
+      var payload = { cells: cells, status: status, moves: moves, at: Date.now() };
+      localStorage.setItem(key, JSON.stringify(payload));
+      var sig = JSON.stringify(cells) + '|' + status + '|' + moves;
+      if (force || sig !== lastSig) {
+        lastSig = sig;
+        fetch('/space/preview/chess/' + encodeURIComponent(roomId), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          keepalive: true,
+        }).catch(function () {});
+      }
+    } catch (e) {}
+  }
+
+  function heartbeat(leave) {
+    fetch('/space/presence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId: roomId, peerId: peerId, name: getDisplayName(), kind: 'chess', leave: Boolean(leave) }),
+      keepalive: true,
+    }).catch(function () {});
+  }
+
+  heartbeat(false);
+  setInterval(function () { saveChess(false); }, 2500);
+  setInterval(function () { heartbeat(false); }, 6000);
+  window.addEventListener('beforeunload', function () { saveChess(true); heartbeat(true); });
+  window.addEventListener('pagehide', function () { saveChess(true); heartbeat(true); });
+})();
