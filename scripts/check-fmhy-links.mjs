@@ -85,6 +85,10 @@ export function parseFmhy(markdown) {
   return rows;
 }
 
+export function hasFmhyDirectoryLink(html) {
+  return /<a\b(?=[^>]*\bclass="[^"]*\btile-fmhy\b[^"]*")(?=[^>]*\bhref="https:\/\/fmhy\.net\/video\/?"(?:\s|>))[^>]*>/i.test(html);
+}
+
 export function parseLanding(html) {
   const rows = [];
   const sections = html.matchAll(
@@ -162,9 +166,17 @@ export async function main() {
   }
   const source = option('--source', SOURCE);
   const landingFile = option('--landing', path.join(root, 'landing', 'index.html'));
-  const [markdown, html] = await Promise.all([load(source), fs.readFile(landingFile, 'utf8')]);
-  const expected = parseFmhy(markdown);
+  const html = await fs.readFile(landingFile, 'utf8');
   const actual = parseLanding(html);
+  if (actual.length === 0 && hasFmhyDirectoryLink(html)) {
+    if (process.argv.includes('--json')) {
+      console.log(JSON.stringify({ ok: true, directory: 'https://fmhy.net/video' }, null, 2));
+    } else {
+      console.log('PASS: the landing page opens the FMHY video directory.');
+    }
+    return 0;
+  }
+  const expected = parseFmhy(await load(source));
   const { problems, counts } = compare(expected, actual);
   const result = { ok: problems.length === 0, expected: expected.length, actual: actual.length, counts, problems };
   if (process.argv.includes('--json')) {

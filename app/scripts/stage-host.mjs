@@ -140,6 +140,15 @@ const FILES = [
   'bridge/panel/room.js',
 ];
 
+// The relay serves these references from its separate /assets directory.
+for (const page of ['landing/index.html', 'landing/landing.css']) {
+  const source = fs.readFileSync(path.join(repo, page), 'utf8');
+  for (const match of source.matchAll(/\.\/assets\/([\w.-]+)(?=["'])/g)) {
+    const asset = `assets/${match[1]}`;
+    if (!FILES.includes(asset)) FILES.push(asset);
+  }
+}
+
 // Whole families. The bridge embeds these, and the profile builder reads the
 // same icons.
 const GLOBS = [

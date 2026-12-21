@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compare, parseFmhy, parseLanding } from '../../scripts/check-fmhy-links.mjs';
+import { compare, hasFmhyDirectoryLink, parseFmhy } from '../../scripts/check-fmhy-links.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -39,17 +39,10 @@ test('FMHY link checker accepts official numeric mirrors while flagging dead or 
   assert.equal(problems[0].name, 'AniXo');
 });
 
-test('landing Watch directory uses updated FMHY links and fmhy-links workflow runs from repo root', () => {
+test('landing Watch tile opens the FMHY video directory and its workflow runs from repo root', () => {
   const html = fs.readFileSync(path.join(root, 'landing', 'index.html'), 'utf8');
-  const rows = parseLanding(html);
-  assert.ok(rows.length >= 40, 'Watch directory should list FMHY sites');
-  const byName = new Map(rows.map((row) => [row.name, row.url]));
-  assert.equal(byName.get('AniXo'), 'https://anixo.live/');
-  assert.equal(byName.get('Vivarium'), 'https://vivarium.st/');
-  assert.equal(byName.get('Aether'), 'https://aether.cx/');
-  assert.equal(byName.get('CorsFlix'), 'https://watch.corsflix.dpdns.org/');
-  assert.ok(!html.includes('anixo.online'), 'dead anixo.online domain must not remain');
-  assert.ok(!html.includes('vivarium.su'), 'outdated vivarium.su domain must not remain');
+  assert.ok(hasFmhyDirectoryLink(html));
+  assert.equal(hasFmhyDirectoryLink(html.replace('https://fmhy.net/video', 'https://fmhy.net/')), false);
 
   const workflow = fs.readFileSync(
     path.join(root, '.github', 'workflows', 'fmhy-links.yml'),
