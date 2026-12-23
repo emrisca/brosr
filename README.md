@@ -16,19 +16,19 @@ the one Chromium build a room runs, because it blocks ads and trackers itself. C
 plain Chromium cannot run full uBlock Origin, so a room refuses them and the setup screen says
 why.
 
-Status: `v0.3.60` ships a signed macOS and Windows desktop app with a bundled Node.js runtime and
+Status: `v0.3.64` ships a signed macOS and Windows desktop app with a bundled Node.js runtime and
 Rust relay (bridge `0.4.15`). Rooms run in Firefox, Zen and Brave.
 
 ## Quick start for non-developers
 
 You do not need Node, Rust or a checkout to try Brosr. Take the build for your machine from
-[the latest release](https://github.com/emrisca/brosr/releases/latest) (currently `v0.3.60`):
+[the latest release](https://github.com/emrisca/brosr/releases/latest) (currently `v0.3.64`):
 
 | Machine | File |
 | --- | --- |
-| macOS on Apple silicon | [`Brosr_0.3.60_aarch64.dmg`](https://github.com/emrisca/brosr/releases/download/v0.3.60/Brosr_0.3.60_aarch64.dmg) |
-| macOS on Intel | [`Brosr_0.3.60_x64.dmg`](https://github.com/emrisca/brosr/releases/download/v0.3.60/Brosr_0.3.60_x64.dmg) |
-| Windows, 64-bit | [`Brosr_0.3.60_x64-setup.exe`](https://github.com/emrisca/brosr/releases/download/v0.3.60/Brosr_0.3.60_x64-setup.exe) or [`Brosr_0.3.60_x64_en-US.msi`](https://github.com/emrisca/brosr/releases/download/v0.3.60/Brosr_0.3.60_x64_en-US.msi) |
+| macOS on Apple silicon | [`Brosr_0.3.64_aarch64.dmg`](https://github.com/emrisca/brosr/releases/download/v0.3.64/Brosr_0.3.64_aarch64.dmg) |
+| macOS on Intel | [`Brosr_0.3.64_x64.dmg`](https://github.com/emrisca/brosr/releases/download/v0.3.64/Brosr_0.3.64_x64.dmg) |
+| Windows, 64-bit | [`Brosr_0.3.64_x64-setup.exe`](https://github.com/emrisca/brosr/releases/download/v0.3.64/Brosr_0.3.64_x64-setup.exe) or [`Brosr_0.3.64_x64_en-US.msi`](https://github.com/emrisca/brosr/releases/download/v0.3.64/Brosr_0.3.64_x64_en-US.msi) |
 
 The macOS build carries an ad hoc signature and no notarisation, so the first launch needs one
 extra step. Move Brosr to Applications, try to open it, then allow it in System Settings,
@@ -109,6 +109,7 @@ puts that same tab back in the room. [docs/sync.md](docs/sync.md) has the layer 
 | `spike/` | The M0 harness and the M1, M3 and M4 checks. It downloads its own Firefox. |
 | `zen/` | The older Zen lane: profile setup, the live window and the legacy docked panel. |
 | `relay/` | The Rust axum relay. Full parity with `spike/relay.js`: per-room WebSocket fan-out with empty-room eviction, `/health`, `/stats`, `/status`, HTTP `Range` media serving under `/media/*`, landing and room apps (`/`, `/canvas`, `/notes`, `/chess`), token/loopback-guarded `/docs`, and fixtures. Packaged inside desktop releases under `resources/relay/`. |
+| `space/` | The small room directory server behind `/space/*`: saved rooms, previews and appearance. See the [self-hosting guide](docs/self-hosting-relay.md). |
 | `labs/align/` | The offline copy alignment lane: measure the offset between two copies of a film and write it for the room. |
 | `docs/m0-results.md` | What the M0 spike measured. |
 | `assets/` | The Brosr app icon. `brosr-icon.svg` is the source, and `node assets/render-icon.mjs` draws the 1024 pixel `brosr-icon.png` from it. The 16 to 256 pixel copies feed the extension manifest and the app surfaces only. `node assets/icons.mjs` rebuilds the copies and `brosr.ico`. `assets/windows-shortcut.ps1` writes a Windows shortcut and tile from that ICO. |

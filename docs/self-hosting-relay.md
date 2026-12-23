@@ -64,3 +64,29 @@ node host/cli.mjs start --browser=zen --relay-url=https://relay.example.ts.net:8
 ```
 
 For deployment diagnostics, run `docker compose -f docker-compose.relay.yml logs -f relay`.
+
+## Room directory service
+
+The landing page's saved rooms, previews and appearance come from a second,
+small server, `space/server.mjs`. It keeps them in `/data/space.json`.
+
+```sh
+docker run -d --name brosr-space --restart unless-stopped \
+  -p 127.0.0.1:8788:8788 \
+  -v "$PWD/space/server.mjs:/app/server.mjs:ro" -v brosr-space-data:/data \
+  node:20-alpine node /app/server.mjs
+```
+
+Route `/space/*` to it beside the relay. It has no login, so keep it on a
+private network.
+
+```caddyfile
+relay.example.ts.net:8452 {
+    handle /space/* {
+        reverse_proxy 127.0.0.1:8788
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8787
+    }
+}
+```
