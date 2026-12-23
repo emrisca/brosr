@@ -19,19 +19,19 @@ why.
 The first start of a room profile opens the browser hidden once to subscribe to the FMHY list and
 two HaGeZi lists (pop-up ads, fake and scam sites). The blocker keeps them up to date afterwards.
 
-Status: `v0.3.64` ships a signed macOS and Windows desktop app with a bundled Node.js runtime and
+Status: `v0.3.65` ships a signed macOS and Windows desktop app with a bundled Node.js runtime and
 Rust relay (bridge `0.4.15`). Rooms run in Firefox, Zen and Brave.
 
 ## Quick start for non-developers
 
 You do not need Node, Rust or a checkout to try Brosr. Take the build for your machine from
-[the latest release](https://github.com/emrisca/brosr/releases/latest) (currently `v0.3.64`):
+[the latest release](https://github.com/emrisca/brosr/releases/latest) (currently `v0.3.65`):
 
 | Machine | File |
 | --- | --- |
-| macOS on Apple silicon | [`Brosr_0.3.64_aarch64.dmg`](https://github.com/emrisca/brosr/releases/download/v0.3.64/Brosr_0.3.64_aarch64.dmg) |
-| macOS on Intel | [`Brosr_0.3.64_x64.dmg`](https://github.com/emrisca/brosr/releases/download/v0.3.64/Brosr_0.3.64_x64.dmg) |
-| Windows, 64-bit | [`Brosr_0.3.64_x64-setup.exe`](https://github.com/emrisca/brosr/releases/download/v0.3.64/Brosr_0.3.64_x64-setup.exe) or [`Brosr_0.3.64_x64_en-US.msi`](https://github.com/emrisca/brosr/releases/download/v0.3.64/Brosr_0.3.64_x64_en-US.msi) |
+| macOS on Apple silicon | [`Brosr_0.3.65_aarch64.dmg`](https://github.com/emrisca/brosr/releases/download/v0.3.65/Brosr_0.3.65_aarch64.dmg) |
+| macOS on Intel | [`Brosr_0.3.65_x64.dmg`](https://github.com/emrisca/brosr/releases/download/v0.3.65/Brosr_0.3.65_x64.dmg) |
+| Windows, 64-bit | [`Brosr_0.3.65_x64-setup.exe`](https://github.com/emrisca/brosr/releases/download/v0.3.65/Brosr_0.3.65_x64-setup.exe) or [`Brosr_0.3.65_x64_en-US.msi`](https://github.com/emrisca/brosr/releases/download/v0.3.65/Brosr_0.3.65_x64_en-US.msi) |
 
 The macOS build carries an ad hoc signature and no notarisation, so the first launch needs one
 extra step. Move Brosr to Applications, try to open it, then allow it in System Settings,
