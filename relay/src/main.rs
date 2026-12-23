@@ -21,7 +21,7 @@ use axum::{
     routing::{any, get},
     Json, Router,
 };
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{stream::SplitSink, SinkExt, StreamExt};
 use serde_json::{json, Map, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -33,7 +33,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
     },
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncSeekExt},
@@ -67,6 +67,13 @@ impl Role {
         }
     }
 }
+
+// A socket that vanished (a slept laptop, a dropped tailnet path) sends no
+// close. It is pinged, and dropped once it has said nothing for IDLE_LIMIT, so
+// it stops counting as a person or a host.
+const PING_EVERY: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 20_000 });
+const IDLE_LIMIT: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 60_000 });
+const ROOM_BACKLOG: usize = 1024;
 
 struct Member {
     role: Role,
@@ -146,7 +153,7 @@ impl App {
     ) -> (broadcast::Sender<Frame>, broadcast::Receiver<Frame>) {
         let mut rooms = self.rooms.lock().unwrap();
         let room = rooms.entry(name.to_string()).or_insert_with(|| {
-            let (tx, _) = broadcast::channel(1024);
+            let (tx, _) = broadcast::channel(ROOM_BACKLOG);
             Room {
                 tx,
                 members: HashMap::new(),
@@ -232,9 +239,17 @@ async fn handle(socket: WebSocket, app: Arc<App>, room_name: String, role: Role,
         id,
     };
     let (mut sink, mut stream) = socket.split();
+    let mut heard = Instant::now();
+    let mut pinger = tokio::time::interval(PING_EVERY);
     loop {
         tokio::select! {
+            _ = pinger.tick() => {
+                if heard.elapsed() > IDLE_LIMIT || !deliver(&mut sink, Message::Ping(Vec::new())).await {
+                    break;
+                }
+            }
             incoming = stream.next() => {
+                heard = Instant::now();
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
                         let bytes = text.into_bytes();
@@ -263,18 +278,26 @@ async fn handle(socket: WebSocket, app: Arc<App>, room_name: String, role: Role,
                         } else {
                             Message::Binary(frame.bytes)
                         };
-                        if sink.send(message).await.is_err() {
+                        if !deliver(&mut sink, message).await {
                             break;
                         }
                         app.forwarded.fetch_add(1, Ordering::Relaxed);
                     }
                     Ok(_) => {}
-                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    // Frames are gone, and some are sent only once (a tab
+                    // offer, a pause). Close, so the client rejoins and asks
+                    // the room for its state again.
+                    Err(broadcast::error::RecvError::Lagged(_)) => break,
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
         }
     }
+}
+
+// A peer that stops reading must not hold its task open for ever.
+async fn deliver(sink: &mut SplitSink<WebSocket, Message>, message: Message) -> bool {
+    matches!(tokio::time::timeout(IDLE_LIMIT, sink.send(message)).await, Ok(Ok(())))
 }
 
 async fn stats(State(app): State<Arc<App>>) -> impl IntoResponse {
@@ -1221,5 +1244,51 @@ mod tests {
         assert_eq!(code, 200);
 
         let _ = std::fs::remove_dir_all(&temp);
+    }
+
+    // Enough of a WebSocket client to join and then misbehave.
+    async fn join(addr: SocketAddr, room: &str) -> tokio::net::TcpStream {
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let req = format!("GET /room?room={room} HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+        tokio::io::AsyncWriteExt::write_all(&mut stream, req.as_bytes()).await.unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            tokio::io::AsyncReadExt::read_exact(&mut stream, &mut byte).await.unwrap();
+            head.push(byte[0]);
+        }
+        stream
+    }
+
+    fn members(app: &App, room: &str) -> usize {
+        app.rooms.lock().unwrap().get(room).map_or(0, |r| r.members.len())
+    }
+
+    #[tokio::test]
+    async fn a_silent_socket_is_dropped_from_its_room() {
+        let temp = std::env::temp_dir().join(format!("brosr-idle-{}", std::process::id()));
+        let app = test_app(&temp, "");
+        let addr = spawn_server(app.clone()).await;
+        let _quiet = join(addr, "idle").await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(members(&app, "idle"), 1);
+        tokio::time::sleep(IDLE_LIMIT + PING_EVERY * 4).await;
+        assert_eq!(members(&app, "idle"), 0);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_member_that_fell_behind_is_disconnected() {
+        let temp = std::env::temp_dir().join(format!("brosr-lag-{}", std::process::id()));
+        let app = test_app(&temp, "");
+        let addr = spawn_server(app.clone()).await;
+        let _slow = join(addr, "lag").await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let tx = app.rooms.lock().unwrap().get("lag").unwrap().tx.clone();
+        // No await here, so the member's task cannot keep up with these.
+        for _ in 0..ROOM_BACKLOG + 8 {
+            let _ = tx.send(Frame { from: 0, opcode: 1, bytes: b"x".to_vec() });
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(members(&app, "lag"), 0);
     }
 }
