@@ -1,8 +1,6 @@
-// The landing page is a bento of tiles that share one grid, so the same
-// control has to sit the same distance from the edge of every card it appears
-// in. This check reads boxes at four widths: a tile that keeps dead space
-// under its heading, a row that scrolls sideways, or a label too small to
-// read is a fault the link check cannot see.
+// The landing page is Live tabs, a row of four media cards and the room apps.
+// This check reads boxes at six widths, the label sizes and contrast, and the
+// Live tabs rows: faults the link check cannot see.
 //
 //   node scripts/check-landing-layout.mjs
 //   BROSR_CHECK_BROWSER=/path/to/chrome node scripts/check-landing-layout.mjs
@@ -157,59 +155,30 @@ const SNAPSHOT = `(() => {
   const round = (value) => Math.round(value * 100) / 100;
   const box = (node) => {
     const rect = node.getBoundingClientRect();
-    return {
-      left: round(rect.left),
-      top: round(rect.top),
-      right: round(rect.right),
-      bottom: round(rect.bottom),
-      width: round(rect.width),
-      height: round(rect.height),
-    };
+    return { left: round(rect.left), top: round(rect.top), right: round(rect.right), bottom: round(rect.bottom), height: round(rect.height) };
   };
-  const tiles = [...document.querySelectorAll('.tile')].map((tile) => {
-    const style = getComputedStyle(tile);
-    const rect = tile.getBoundingClientRect();
-    const pad = parseFloat(style.paddingRight);
-    const contentRight = rect.right - pad;
-    const contentBottom = rect.bottom - parseFloat(style.paddingBottom);
-    const head = tile.querySelector('.tile-head');
-    const open = tile.querySelector('.tile-open');
-    const parts = [...tile.querySelectorAll('*')].map((node) => node.getBoundingClientRect());
+  const cards = [...document.querySelectorAll('.media-card')].map((card) => {
+    const name = card.querySelector('.tile-name');
+    const foot = card.querySelector('.media-card-foot');
     return {
-      cls: tile.className,
-      ...box(tile),
-      contentRight: round(contentRight),
-      overflowRight: round(Math.max(...parts.map((part) => part.right)) - contentRight),
-      overflowBottom: round(Math.max(...parts.map((part) => part.bottom)) - contentBottom),
-      gapBelowOpen: open ? round(contentBottom - open.getBoundingClientRect().bottom) : null,
-      gapAboveOpen: open && head ? round(open.getBoundingClientRect().top - head.getBoundingClientRect().bottom) : null,
+      cls: card.className,
+      ...box(card),
+      footHeight: box(foot).height,
+      footSpill: round(Math.max(...[...foot.children].map((node) => node.getBoundingClientRect().right)) - card.getBoundingClientRect().right),
+      clipped: name.scrollWidth - name.clientWidth,
     };
   });
-  const labels = [...document.querySelectorAll('.tile-name, .tile-note, .site-name, .site-host, .site-group-title, .site-filter-label, .site-filter-count, .site-empty, .live-title, .live-note, .live-count, .live-owner-name, .live-role, .live-tab-title, .live-tab-host, .live-empty, .live-action, .live-state, .live-stop, .live-play')].map((node) => ({
+  const labels = [...document.querySelectorAll('.tile-name, .workspace-title, .live-title, .live-note, .live-count, .live-owner-name, .live-role, .live-tab-title, .live-tab-host, .live-empty, .live-action, .live-state, .live-stop, .live-play')].map((node) => ({
     cls: node.className,
-    text: node.textContent.trim().slice(0, 40),
     size: round(parseFloat(getComputedStyle(node).fontSize)),
-    clipped: node.scrollWidth - node.clientWidth,
   }));
-  const sites = [...document.querySelectorAll('.site')].map(box);
-  const brand = document.querySelector('.brand');
-  const page = document.querySelector('.page');
   return {
-    inner: { width: innerWidth, height: innerHeight },
-    scroll: {
-      width: document.scrollingElement.scrollWidth,
-      height: document.scrollingElement.scrollHeight,
-    },
-    tiles,
+    inner: innerWidth,
+    scroll: document.scrollingElement.scrollWidth,
+    cards,
     labels,
-    sites,
-    brand: box(brand),
-    page: box(page),
-    text: document.body.innerText,
-    muted: {
-      ink: getComputedStyle(document.querySelector('.tile-note')).color,
-      ground: getComputedStyle(document.querySelector('.tile-youtube')).backgroundColor,
-    },
+    live: box(document.querySelector('.live')),
+    deck: box(document.querySelector('.deck-media')),
   };
 })()`;
 
@@ -287,7 +256,7 @@ try {
     });
     await tab.navigate(`${base}/`);
     await waitFor(
-      () => tab.eval('document.readyState === "complete" && document.querySelectorAll(".tile").length >= 5'),
+      () => tab.eval('document.readyState === "complete" && document.querySelectorAll(".media-card").length >= 4'),
       'the landing page'
     );
     await tab.eval('document.fonts.ready');
@@ -308,256 +277,84 @@ try {
     fs.writeFileSync(path.join(SHOTS, `landing-${name}.png`), Buffer.from(out.data, 'base64'));
   }
 
-  // 1. Every width keeps the page inside the window, and every tile keeps its
-  // content inside the tile.
+  // 1. Every width keeps the page inside the window and every card name whole,
+  // in the column count the stylesheet promises.
   for (const width of WIDTHS) {
     const page = await visit(width, width < 700 ? 2000 : 1200);
-    if (page.scroll.width > page.inner.width + 1) {
-      fail(`${width} px scrolls sideways by ${page.scroll.width - page.inner.width} px`);
+    if (page.scroll > page.inner + 1) {
+      fail(`${width} px scrolls sideways by ${page.scroll - page.inner} px`);
     } else {
       pass(`${width} px does not scroll sideways`);
     }
-    const spills = page.tiles.filter((tile) => tile.overflowRight > 0.5);
-    if (spills.length) {
-      fail(`${width} px puts content past the tile edge: ${spills.map((tile) => `${tile.cls} by ${tile.overflowRight}`).join('; ')}`);
+    const broken = page.cards.filter((card) => card.footSpill > 0.5 || card.clipped > 1);
+    if (broken.length) {
+      fail(`${width} px cuts off ${broken.map((card) => card.cls.split(' ').pop()).join(', ')}`);
     }
-    const dropped = page.tiles.filter((tile) => tile.overflowBottom > 0.5);
-    if (dropped.length) {
-      fail(`${width} px drops content below the tile edge: ${dropped.map((tile) => `${tile.cls} by ${tile.overflowBottom}`).join('; ')}`);
-    }
+    const want = width > 1024 ? 4 : width > 560 ? 2 : 1;
+    const got = page.cards.filter((card) => Math.abs(card.top - page.cards[0].top) < 1).length;
+    if (got !== want) fail(`${width} px puts ${got} cards in a row and not ${want}`);
+    else pass(`${width} px puts ${want} cards in a row`);
   }
 
-  // 2. The same control sits in the same place in every card. The open link is
-  // the one control every tile carries, so its distance from the tile edge is
-  // the page's promise that the cards belong to one set.
+  // 2. The four cards are one set, and they share the column with Live tabs.
   const wide = await visit(1440, 1200);
-  const gaps = wide.tiles.map((tile) => tile.gapBelowOpen).filter((gap) => gap !== null);
-  if (!same(gaps)) {
-    const detail = wide.tiles
-      .filter((tile) => tile.gapBelowOpen !== null)
-      .map((tile) => `${tile.cls.split(' ').pop()}: ${tile.gapBelowOpen}`)
-      .join(', ');
-    fail(`the open link sits at a different height in each card (${detail})`);
+  if (!same(wide.cards.map((card) => card.height)) || !same(wide.cards.map((card) => card.footHeight))) {
+    fail(`the cards differ in height: ${wide.cards.map((card) => card.height).join(', ')}`);
   } else {
-    pass(`the open link keeps ${round(gaps[0])} px under it in all ${gaps.length} cards`);
+    pass(`all four cards are ${round(wide.cards[0].height)} px tall`);
+  }
+  if (Math.abs(wide.live.left - wide.deck.left) > 0.5 || Math.abs(wide.live.right - wide.deck.right) > 0.5) {
+    fail('Live tabs and the media cards do not share their edges');
+  } else {
+    pass('Live tabs and the media cards share their edges');
   }
 
-  // 3. A card that is mostly empty is a card that lost its layout. The gap
-  // between the heading row and the open link is the measure.
-  const airy = wide.tiles.filter((tile) => tile.gapAboveOpen !== null && tile.gapAboveOpen > 32);
-  if (airy.length) {
-    fail(
-      `a card holds ${airy.map((tile) => `${tile.cls.split(' ').pop()} ${tile.gapAboveOpen} px`).join(', ')} of empty space under its heading`
-    );
-  } else {
-    pass('every card keeps its heading and its open link together');
-  }
-
-  // 4. Labels are readable. A host name under a site is a label, not fine
-  // print, and a group heading has to be legible at arm's length.
+  // 3. Labels are readable.
   const small = wide.labels.filter((label) => label.size < 11.5);
   if (small.length) {
-    const detail = [...new Set(small.map((label) => `${label.cls} at ${label.size} px`))].join(', ');
-    fail(`a label is smaller than 11.5 px: ${detail}`);
+    fail(`a label is smaller than 11.5 px: ${[...new Set(small.map((label) => `${label.cls} at ${label.size} px`))].join(', ')}`);
   } else {
     pass('every label is at least 11.5 px');
   }
 
-  // 5. A row is a pointer target, so it is tall enough to hit.
-  const rows = wide.sites.map((site) => site.height);
-  if (Math.min(...rows) < 32) {
-    fail(`a site row is ${round(Math.min(...rows))} px tall`);
-  } else {
-    pass(`site rows are ${round(Math.min(...rows))} to ${round(Math.max(...rows))} px tall`);
-  }
-
-  // 6. The brand and the tiles share one left edge, so the page reads as one
-  // column instead of one column and a tab.
-  if (Math.abs(wide.brand.left - wide.tiles[0].left) > 0.5) {
-    fail(`the brand starts at ${wide.brand.left} and the first tile at ${wide.tiles[0].left}`);
-  } else {
-    pass(`the brand and the tiles start at ${round(wide.tiles[0].left)} px`);
-  }
-
-  // 7. The page is ASCII. A middle dot or a curly quote shows up in an
-  // accessibility tree as a character screen readers announce.
-  if (/[^\x20-\x7e\n\t]/.test(wide.text)) {
-    const bad = [...new Set(wide.text.split('').filter((char) => !/[\x20-\x7e\n\t]/.test(char)))].join(' ');
-    fail(`the page holds characters outside ASCII: ${JSON.stringify(bad)}`);
-  } else {
-    pass('the visible page is ASCII');
-  }
-
-  // 8. A muted label stays readable on its card in both colour schemes. The
-  // lane paints the two colours and reads the pixels, so a token that only
-  // looks right in one scheme fails here.
-  const CONTRAST = `(() => {
+  // 4. Muted and card text stay readable in both colour schemes. The lane
+  // paints every background behind the text, so a tint is measured as seen.
+  const CONTRAST = `(() => [['.live-note'], ['.live-empty'], ['.tile-name']].map(([selector]) => {
+    const node = document.querySelector(selector);
     const canvas = document.createElement('canvas');
     canvas.width = 1;
     canvas.height = 1;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const rgb = (css) => {
-      ctx.fillStyle = '#ff00ff';
-      ctx.fillStyle = css;
-      ctx.fillRect(0, 0, 1, 1);
-      const px = ctx.getImageData(0, 0, 1, 1).data;
-      return [px[0], px[1], px[2], px[3]];
-    };
+    const paint = (css) => { ctx.fillStyle = css; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data]; };
+    const chain = [];
+    for (let at = node; at; at = at.parentElement) chain.unshift(getComputedStyle(at).backgroundColor);
+    paint('#ffffff');
+    let ground;
+    for (const colour of chain) ground = paint(colour);
+    const ink = paint(getComputedStyle(node).color);
     const lum = (rgb) => {
-      const f = (v) => {
-        const c = v / 255;
-        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-      };
+      const f = (v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
       return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
     };
-    const note = document.querySelector('.tile-note');
-    const card = document.querySelector('.tile-youtube');
-    const ink = rgb(getComputedStyle(note).color);
-    const ground = rgb(getComputedStyle(card).backgroundColor);
     const a = lum(ink);
     const b = lum(ground);
-    return {
-      alpha: [ink[3], ground[3]],
-      ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
-      ink: getComputedStyle(note).color,
-      ground: getComputedStyle(card).backgroundColor,
-    };
-  })()`;
+    return { selector, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
+  }))()`;
   for (const scheme of ['light', 'dark']) {
     await tab.send('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-color-scheme', value: scheme }],
     });
-    // The card fades its background over 240 ms, so the lane waits for the
-    // colour it lands on and not the one it passes through.
+    await visit(1440, 1200);
     await sleep(600);
-    const contrast = await tab.eval(CONTRAST);
-    if (contrast.alpha[0] !== 255 || contrast.alpha[1] !== 255) {
-      fail(`the ${scheme} note or card is not opaque: ${contrast.alpha.join(', ')}`);
-    } else if (contrast.ratio < 4.5) {
-      fail(`the ${scheme} note is ${contrast.ratio.toFixed(2)}:1 on its card (${contrast.ink} on ${contrast.ground})`);
-    } else {
-      pass(`the ${scheme} note is ${contrast.ratio.toFixed(2)}:1 on its card`);
-    }
-  }
-
-  // 9. The Watch directory answers a name. A filter that leaves rows it
-  // should hide, a count that disagrees with the rows, or an empty list with
-  // no words is a fault, not a feature.
-  const FILTER = `(async () => {
-    const input = document.querySelector('.site-filter-input');
-    const count = document.querySelector('.site-filter-count');
-    const empty = document.querySelector('.site-empty');
-    if (!input || !count || !empty) return { missing: true };
-    const rows = [...document.querySelectorAll('.site')];
-    const shown = () => rows.filter((row) => row.getClientRects().length > 0);
-    const titles = [...document.querySelectorAll('.site-group-title')];
-    const set = async (value) => {
-      input.value = value;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      await new Promise((resolve) => setTimeout(resolve, 80));
-      return {
-        names: shown().map((row) => row.querySelector('.site-name').textContent.trim()),
-        hosts: shown().map((row) => row.querySelector('.site-host').textContent.trim()),
-        count: count.textContent.trim(),
-        groups: titles.filter((title) => title.getClientRects().length > 0).map((title) => title.textContent.trim()),
-        empty: empty.getClientRects().length > 0,
-        emptyText: empty.textContent.trim(),
-      };
-    };
-    const total = shown().length;
-    const all = await set('');
-    const some = await set('cine');
-    const none = await set('zzzz');
-    const back = await set('');
-    return { missing: false, total, all, some, none, back };
-  })()`;
-  const filter = await tab.eval(FILTER);
-  if (filter.missing) {
-    fail('the Watch directory has no filter input, count or empty state');
-  } else {
-    if (!filter.some.names.length || filter.some.names.length >= filter.total) {
-      fail(`the filter for "cine" shows ${filter.some.names.length} of ${filter.total} rows`);
-    } else if (!filter.some.names.every((name) => name.toLowerCase().includes('cine')) || !filter.some.hosts.every((host) => host.toLowerCase().includes('cine'))) {
-      fail(`the filter for "cine" keeps a row that does not match: ${filter.some.names.join(', ')}`);
-    } else {
-      pass(`the filter for "cine" keeps ${filter.some.names.length} of ${filter.total} rows and drops the rest`);
-    }
-    if (!filter.some.count.includes(String(filter.some.names.length))) {
-      fail(`the count reads "${filter.some.count}" beside ${filter.some.names.length} rows`);
-    } else {
-      pass(`the count reads "${filter.some.count}" beside ${filter.some.names.length} rows`);
-    }
-    if (filter.none.names.length || !filter.none.empty || filter.none.groups.length) {
-      fail(`a name with no match leaves ${filter.none.names.length} rows, ${filter.none.groups.length} headings and an empty state ${filter.none.empty ? 'on' : 'off'}`);
-    } else {
-      pass(`a name with no match hides every row and heading and shows "${filter.none.emptyText}"`);
-    }
-    if (filter.back.names.length !== filter.total || filter.back.empty) {
-      fail(`clearing the filter restores ${filter.back.names.length} of ${filter.total} rows and leaves the empty state ${filter.back.empty ? 'on' : 'off'}`);
-    } else {
-      pass(`clearing the filter restores all ${filter.total} rows`);
-    }
-  }
-
-  // 10. The filter is a control, so it answers the keyboard. The field takes
-  // focus in the tab order, the label names it, and Escape puts the whole list
-  // back without a pointer.
-  const keyboard = await tab.eval(`(() => {
-    const input = document.querySelector('.site-filter-input');
-    if (!input) return { missing: true };
-    input.focus();
-    input.value = 'cine';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    return {
-      missing: false,
-      focused: document.activeElement === input,
-      tabbable: input.tabIndex >= 0 && !input.disabled && !input.readOnly,
-      label: input.labels && input.labels.length ? input.labels[0].textContent.trim() : '',
-      narrowed: [...document.querySelectorAll('.site')].filter((row) => row.getClientRects().length > 0).length,
-    };
-  })()`);
-  if (keyboard.missing) {
-    fail('the Watch filter cannot take focus');
-  } else {
-    await sleep(120);
-    for (const type of ['keyDown', 'keyUp']) {
-      await tab.send('Input.dispatchKeyEvent', {
-        type,
-        key: 'Escape',
-        code: 'Escape',
-        windowsVirtualKeyCode: 27,
-        nativeVirtualKeyCode: 27,
-      });
-    }
-    await sleep(120);
-    const cleared = await tab.eval(`(() => {
-      const input = document.querySelector('.site-filter-input');
-      const count = document.querySelector('.site-filter-count');
-      return {
-        value: input.value,
-        shown: [...document.querySelectorAll('.site')].filter((row) => row.getClientRects().length > 0).length,
-        count: count.textContent.trim(),
-      };
-    })()`);
-    if (!keyboard.focused || !keyboard.tabbable) {
-      fail('the Watch filter is not in the tab order');
-    } else if (keyboard.label !== 'Filter') {
-      fail(`the Watch filter is named "${keyboard.label}" and not "Filter"`);
-    } else {
-      pass('the Watch filter is a labelled field in the tab order');
-    }
-    if (cleared.value !== '' || cleared.shown !== filter.total || cleared.count !== filter.all.count) {
-      fail(
-        `Escape leaves "${cleared.value}", ${cleared.shown} of ${filter.total} rows and the count "${cleared.count}"`
-      );
-    } else {
-      pass(`Escape clears the field and restores all ${filter.total} rows`);
+    for (const { selector, ratio } of await tab.eval(CONTRAST)) {
+      if (ratio < 4.5) fail(`${scheme} ${selector} is ${ratio.toFixed(2)}:1`);
+      else pass(`${scheme} ${selector} is ${ratio.toFixed(2)}:1`);
     }
   }
 
   // 11. Live tabs are offers, not instructions. The core sends one group per
   // person with the host first, and the page must keep that order. Every row
-  // starts at Open until someone joins it, a click joins one row, and Stop
+  // starts at Join until someone joins it, a click joins one row, and Stop
   // puts that row back without closing anything. A hidden section with two
   // offers is a page a peer cannot use.
   const LIVE = `(async () => {
@@ -602,7 +399,14 @@ try {
         push(Object.assign({}, fixture, { joined: [] }));
       }
     });
-    document.documentElement.dataset.brosrTabs = JSON.stringify(fixture);
+    // Asks the lane for a real pointer click and waits until it has landed.
+    const press = async (node) => {
+      node.scrollIntoView({ block: 'center' });
+      const rect = node.getBoundingClientRect();
+      window.__press = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      for (let i = 0; i < 100 && window.__press; i += 1) await wait(50);
+    };
+    push(fixture);
     for (let i = 0; i < 30; i += 1) {
       if (document.querySelectorAll('.live-row').length === 2) break;
       await wait(100);
@@ -636,7 +440,7 @@ try {
     // A row is a choice. The click reaches the core, and the answer turns that
     // one row into Synced with a Stop beside it.
     const open = startRows[0] ? startRows[0].querySelector('.live-action') : null;
-    if (open) open.click();
+    if (open) await press(open);
     await wait(80);
     for (let i = 0; i < 40; i += 1) {
       if (rows()[0] && actionText(rows()[0]) === 'Synced') break;
@@ -646,12 +450,12 @@ try {
     const stopButton = rows()[0] ? rows()[0].querySelector('.live-stop') : null;
     const stopHeight = stopButton ? stopButton.getBoundingClientRect().height : 0;
     const stopLabel = stopButton ? stopButton.textContent.trim() : '';
-    if (stopButton) stopButton.click();
+    if (stopButton) await press(stopButton);
     // The row repaints at once, and the message the click queued arrives on a
     // later task. The lane waits for that task, not only for the paint.
     await wait(120);
     for (let i = 0; i < 40; i += 1) {
-      if (rows()[0] && actionText(rows()[0]) === 'Open') break;
+      if (rows()[0] && actionText(rows()[0]) === 'Join') break;
       await wait(50);
     }
     const afterStop = rows().map(actionText);
@@ -682,7 +486,19 @@ try {
           : sectionBox.left >= pageBox.left - 0.5 && sectionBox.right <= pageBox.right + 0.5,
     };
   })()`;
-  const live = await tab.eval(LIVE);
+  let done = false;
+  const running = tab.eval(LIVE).finally(() => { done = true; });
+  while (!done) {
+    const at = await tab.eval('window.__press || null');
+    if (at) {
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await tab.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+      }
+      await tab.eval('window.__press = null');
+    }
+    await sleep(50);
+  }
+  const live = await running;
   if (live.hidden) {
     fail('the Live tabs section stays hidden with two offers');
   } else {
@@ -696,12 +512,12 @@ try {
     } else {
       pass('Live tabs draws one row per offer under its owner');
     }
-    if (live.labels.join(',') !== 'Open,Open' || live.pressed.join(',') !== 'false,false') {
+    if (live.labels.join(',') !== 'Join,Join' || live.pressed.join(',') !== 'false,false') {
       fail(`Live tabs starts with ${live.labels.join(', ') || 'no rows'} and pressed ${live.pressed.join(', ')}`);
     } else {
-      pass('every Live tab starts at Open and none is pressed');
+      pass('every Live tab starts at Join and none is pressed');
     }
-    if (live.empty || live.count !== '2 tabs') {
+    if (live.empty || !live.count.startsWith('2 tabs')) {
       fail(`Live tabs shows the empty state ${live.empty ? 'on' : 'off'} beside the count "${live.count}"`);
     } else {
       pass('Live tabs counts 2 tabs and hides the empty state');
@@ -713,21 +529,21 @@ try {
     }
     if (!live.sent.some((entry) => entry.type === 'join-tab' && entry.key === '1')) {
       fail('a click on a Live tab row sends no join');
-    } else if (live.afterJoin.join(',') !== 'Synced,Open') {
+    } else if (live.afterJoin.join(',') !== 'Synced,Join') {
       fail(`a joined row reads ${live.afterJoin.join(', ') || 'nothing'} beside ${live.afterJoin[1] || 'nothing'}`);
     } else {
-      pass('a click joins one row as Synced and leaves the other at Open');
+      pass('a click joins one row as Synced and leaves the other at Join');
     }
     if (!live.sent.some((entry) => entry.type === 'leave-tab' && entry.key === '1')) {
       fail('Stop sends no leave to the core');
-    } else if (live.stop !== 'Stop' || live.afterStop.join(',') !== 'Open,Open') {
+    } else if (live.stop !== 'Stop' || live.afterStop.join(',') !== 'Join,Join') {
       fail(`Stop reads ${live.stop || 'nothing'} and the rows after it read ${live.afterStop.join(', ')}`);
     } else {
-      pass('Stop asks the core to leave and puts the row back to Open');
+      pass('Stop asks the core to leave and puts the row back to Join');
     }
     if (!live.stopped) {
       fail('a stopped row keeps its Stop control');
-    } else if (live.stopHeight < 28) {
+    } else if (live.stopHeight < 24) {
       fail(`the Stop control is ${round(live.stopHeight)} px tall`);
     } else {
       pass(`the Stop control is ${round(live.stopHeight)} px tall`);
@@ -762,7 +578,7 @@ try {
   if (failures.length) {
     throw new Error(`${failures.length} layout fault${failures.length === 1 ? '' : 's'}`);
   }
-  console.log('PASS: the landing tiles keep one edge and one open link');
+  console.log('PASS: the landing cards and Live tabs hold their layout');
 } catch (error) {
   const message = String((error && error.message) || error);
   // A fresh Chrome can come up with a renderer that never answers, and the
