@@ -126,6 +126,11 @@ async function until(fn, label, ms = 20000) {
 // A page is the only surface the flow needs: an evaluate, a key run and the
 // action list the trust agent sends. A Zen page forwards all three to BiDi. A
 // Chromium page maps them to CDP, which has no input.performActions method.
+// The viewport centre of the first match, scrolled into view.
+function centreOf(selector) {
+  return `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return ''; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return JSON.stringify([Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]); })()`;
+}
+
 function zenPage(bidi, context) {
   const evalIn = async (expression) => {
     const res = await bidi.cmd('script.evaluate', {
@@ -140,6 +145,26 @@ function zenPage(bidi, context) {
     eval: evalIn,
     shot: () => bidi.cmd('browsingContext.captureScreenshot', { context }),
     sendActions: (actions) => bidi.cmd('input.performActions', { context, actions }),
+    click: async (selector) => {
+      const at = await evalIn(centreOf(selector));
+      if (!at) return false;
+      const [x, y] = JSON.parse(at);
+      await bidi.cmd('input.performActions', {
+        context,
+        actions: [
+          {
+            type: 'pointer',
+            id: 'brosr-check-pointer',
+            actions: [
+              { type: 'pointerMove', x, y },
+              { type: 'pointerDown', button: 0 },
+              { type: 'pointerUp', button: 0 },
+            ],
+          },
+        ],
+      });
+      return true;
+    },
     keys: (text) =>
       bidi.cmd('input.performActions', {
         context,
@@ -280,6 +305,16 @@ class ChromiumPage {
   async shot() {
     return this.send('Page.captureScreenshot', { format: 'png' });
   }
+
+  async click(selector) {
+    const at = await this.eval(centreOf(selector));
+    if (!at) return false;
+    const [x, y] = JSON.parse(at);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    }
+    return true;
+  }
 }
 
 async function openChromiumTab(port, url) {
@@ -371,8 +406,6 @@ const CONTRACT = [
   'socket',
   'role',
   'peerId',
-  'granted',
-  'capture',
   'peers',
   'peerList',
   'trustTarget',
@@ -392,8 +425,6 @@ function contractOf(state, keys) {
     if (state.socket !== 1) wrong.push(`socket=${state.socket}`);
     if (state.role !== 'host' && state.role !== 'peer') wrong.push(`role=${state.role}`);
     if (typeof state.peerId !== 'string' || !state.peerId) wrong.push(`peerId=${state.peerId}`);
-    if (typeof state.granted !== 'boolean') wrong.push(`granted=${state.granted}`);
-    if (typeof state.capture !== 'boolean') wrong.push(`capture=${state.capture}`);
     if (typeof state.peers !== 'number') wrong.push(`peers=${state.peers}`);
     if (!Array.isArray(state.peerList)) wrong.push(`peerList=${typeof state.peerList}`);
     // The Watch section reads the film and the viewer list. A room with nothing
@@ -854,28 +885,21 @@ try {
   }
   out.steps.guestJoined = { socket: joined.socket, role: joined.role, peerId: joined.peerId };
 
-  const granted = await until(async () => {
-    const s = await guestPage.read();
-    return s && s.granted === true && s.capture === true ? s : null;
-  }, 'the grant and capture at the guest', 30000);
-  out.steps.granted = { guest: granted.granted, capture: granted.capture, peers: granted.peers };
-
-  const hostSees = await until(async () => {
-    const s = await hostPage.read();
-    const peers = (s && s.peerList) || [];
-    return peers.some((p) => p.id === PEER && p.granted === true) ? s : null;
-  }, 'the grant at the host', 20000);
-  out.steps.hostGrant = {
-    peers: hostSees.peerList.map((p) => ({ id: p.id, granted: p.granted })),
-    trust: Boolean(hostSees.trust),
-  };
+  // Grant control is gone: every member shares one playhead. Wait until each
+  // end has heard the other before judging the seal and the offers.
+  const sees = (page, id, what) => until(async () => {
+    const s = await page.read();
+    return s && (s.peerList || []).some((p) => p.id === id) ? s : null;
+  }, what, 30000);
+  const guestSees = await sees(guestPage, 'host', 'the host at the guest');
+  const hostSees = await sees(hostPage, PEER, 'the guest at the host');
 
   // A sealed room is the one path a loopback run cannot prove. Both ends must
   // derive the same key on a page the browser calls insecure, and the guest
   // must open the frames the host seals.
   const pageSecure = Boolean(await hostPage.eval('window.isSecureContext'));
   const hostSeal = hostSees.seal || null;
-  const guestSeal = granted.seal || null;
+  const guestSeal = guestSees.seal || null;
   const sealOk =
     !inviteKey ||
     (pageSecure === false &&
@@ -952,66 +976,6 @@ try {
     );
   }
 
-  // A headless tab can drop the first batch after it loses focus, so one retry
-  // clears the field and types again before the run reports a failure.
-  const typeTrusted = async () => {
-    await form.eval(
-      "document.getElementById('field').focus(); document.getElementById('field').value = ''; window.__keys = []; true"
-    );
-    await sleep(500);
-    await guestPage.keys('trusted');
-    return until(async () => {
-      const raw = await form.eval(
-        "JSON.stringify({ value: document.getElementById('field').value, keys: window.__keys })"
-      );
-      const parsed = raw ? JSON.parse(raw) : null;
-      return parsed && parsed.value === 'trusted' ? parsed : null;
-    }, 'the host field', 25000);
-  };
-  let typed;
-  try {
-    typed = await typeTrusted();
-  } catch (first) {
-    // A first batch can land on a page that lost focus. The retry clears the
-    // field first, so a partial batch never leaves the value doubled.
-    out.steps.retry = String((first && first.message) || first);
-    try {
-      typed = await typeTrusted();
-    } catch (error) {
-      // A timeout here has three possible ends: the guest never captured, the
-      // host never sent a batch, or the agent never applied one. Record all
-      // three so a failing run names the step that broke.
-      out.steps.diagnosis = {
-        form: await form
-          .eval(
-            "JSON.stringify({ value: document.getElementById('field').value, keys: (window.__keys || []).length, active: (document.activeElement && (document.activeElement.id || document.activeElement.tagName)) || null, focused: document.hasFocus(), visibility: document.visibilityState })"
-          )
-          .catch((e) => String(e)),
-        host: await hostPage.read().catch(() => null),
-        guest: await guestPage.read().catch(() => null),
-        agent: agent && agent.stats ? agent.stats : null,
-      };
-      throw error;
-    }
-  }
-  const keys = typed.keys || [];
-  out.steps.typed = {
-    value: typed.value,
-    keys: keys.length,
-    trusted: keys.filter((k) => k.trusted === true).length,
-    all: keys.length > 0 && keys.every((k) => k.trusted === true),
-  };
-
-  // The page publishes on a timer, and its reply counter lands after the keys
-  // do. A single read here can catch the batch mid-flight and report applied 0
-  // for a run that worked, so wait for the settled count before judging it.
-  const settled = await until(async () => {
-    const s = await hostPage.read();
-    return s && s.trust && s.trust.applied >= 7 && s.trust.failed === 0 ? s : null;
-  }, 'the applied trust count', 10000).catch(() => null);
-  const hostTrust = settled || (await hostPage.read());
-  out.steps.hostTrust = hostTrust && { trust: hostTrust.trust, target: hostTrust.trustTarget };
-
   // A tab the host opens is an offer, not a push. The guest page must read it
   // from the room grouped under the host, and the host's own page must show the
   // same row. The landing page fixture proves the drawing, so this is the only
@@ -1064,9 +1028,7 @@ try {
     // browser and land in the joined list. A row that opens nothing is the
     // failure this step exists for.
     const clicked = key
-      ? await guestPage.eval(
-          "(() => { const button = document.querySelector('.live-row .live-action'); if (!button) return false; button.click(); return true; })()"
-        )
+      ? await guestPage.click(`.live-action[data-key=${JSON.stringify(key)}]`)
       : false;
     const joinedOk = clicked
       ? Boolean(
@@ -1095,9 +1057,7 @@ try {
         ).catch(() => false)
       : false;
     const stopClicked = stopSeen
-      ? await guestPage.eval(
-          `(() => { const button = document.querySelector(${JSON.stringify(stopSelector)}); if (!button) return false; button.click(); return true; })()`
-        )
+      ? await guestPage.click(stopSelector)
       : false;
     const leftJoined = async () => {
       const state = await readTabs(guestPage);
@@ -1137,7 +1097,7 @@ try {
       const groups = (state && state.groups) || [];
       const guest = groups.find((group) => group.ownerId === PEER);
       return guest && guest.tabs.some((tab) => tab.url === controlUrl) ? guest : null;
-    }, 'the granted guest tab at the host', 20000).catch(() => null);
+    }, 'the guest tab at the host', 20000).catch(() => null);
     if (SHOT_DIR) {
       const countRows = (page) =>
         page
@@ -1257,11 +1217,7 @@ try {
     sealOk &&
     wrongKeyOk &&
     out.steps.contract.ok &&
-    offerOk &&
-    typed.value === 'trusted' &&
-    keys.length >= 7 &&
-    keys.every((k) => k.trusted === true) &&
-    Boolean(hostTrust && hostTrust.trust && hostTrust.trust.applied >= 7 && hostTrust.trust.failed === 0);
+    offerOk;
 } catch (error) {
   out.error = String((error && error.message) || error);
   out.relayLog = relayLog.slice(-2000);
