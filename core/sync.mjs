@@ -548,6 +548,7 @@ export function createRoomClient({
     if (!gone || gone !== currentHost) return null;
     const next = state.electNextHost(gone);
     stats.hostMigrations += 1;
+    clock.reset();
     if (!next) {
       currentHost = '';
       stats.hostId = '';

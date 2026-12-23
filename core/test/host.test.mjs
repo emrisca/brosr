@@ -119,3 +119,18 @@ test('a room with no peers left still names the last peer host', () => {
   assert.equal(room.clients.get('bob').publish().hostId, 'bob');
   assert.equal(room.clients.get('bob').publish().role, 'host');
 });
+
+test('a new host is measured again, not read through the old host clock', () => {
+  const room = lanRoom(['host', 'bob', 'zoe']);
+  room.announce();
+  const zoe = room.clients.get('zoe');
+  // The old host ran five seconds ahead, over a very clean path.
+  zoe.receive(encode({ type: 'pong', from: 'host', t0: 1000, t1: 6000, t2: 6000 }), 1000);
+  assert.equal(zoe.publish().clockOffset, 5000);
+  zoe.receive(encode({ type: 'bye', peerId: 'host' }), 1001);
+  assert.equal(zoe.publish().clockOffset, 0);
+  room.sent.length = 0;
+  zoe.tick(1002);
+  const ping = room.sent.find((entry) => entry.from === 'zoe' && entry.message.type === 'ping');
+  assert.equal(ping && ping.message.to, 'bob', 'the new host was not pinged at once');
+});

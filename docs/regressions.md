@@ -191,3 +191,4 @@ window. A slow frame is followed by a raw protocol probe with three answers.
 The port refused means the browser is gone, a socket with no reply means the
 agent is stuck, and a reply means the browser is up.
 | "Brosr check" failed on every lane with "timed out on the grant and capture at the guest" | The check still waited for grant control and scripted its clicks after 0.3.52+ removed grants and the landing page began ignoring untrusted clicks | `scripts/check-two-instance.mjs` waits for both peers and clicks with real pointer input |
+| After the host changed, guests sat a fixed distance from the new host's playhead | Guests kept the clock offset measured against the old host, and a fast old sample outranked every later one | `core/test/host.test.mjs` new host is measured again; `core/test/clock.test.mjs` old sample gives way |

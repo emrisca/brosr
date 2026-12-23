@@ -11,13 +11,21 @@ export const PING_TIMEOUT_MS = 5000;
 // later path ties on round trip, and a fixed offset is a fixed error in every
 // playhead that reads room time.
 export const RTT_TIE_MS = 0;
+// Past this age the best sample stops outranking new ones. A sleep or a time
+// sync moves a clock, and a very fast old sample would otherwise hide it.
+export const SAMPLE_MAX_AGE_MS = 5 * 60 * 1000;
 
 export class ClockEstimator {
   constructor({ now = () => Date.now(), intervalMs = PING_INTERVAL_MS } = {}) {
     this.now = now;
     this.intervalMs = intervalMs;
-    this.best = null;
     this.samples = 0;
+    this.reset();
+  }
+
+  // An offset is measured against one host. A new host starts from nothing.
+  reset() {
+    this.best = null;
     this.pending = null;
     this.lastSampleAt = -Infinity;
   }
@@ -49,7 +57,10 @@ export class ClockEstimator {
     this.samples += 1;
     this.pending = null;
     this.lastSampleAt = local;
-    if (!this.best || rtt <= this.best.rtt + RTT_TIE_MS) this.best = { rtt, offset };
+    const stale = this.best && local - this.best.at > SAMPLE_MAX_AGE_MS;
+    if (!this.best || stale || rtt <= this.best.rtt + RTT_TIE_MS) {
+      this.best = { rtt, offset, at: local };
+    }
     return { rtt, offset };
   }
 

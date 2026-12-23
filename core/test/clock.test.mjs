@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ClockEstimator, PING_INTERVAL_MS } from '../clock.mjs';
+import { ClockEstimator, PING_INTERVAL_MS, SAMPLE_MAX_AGE_MS } from '../clock.mjs';
 
 test('a symmetric path measures an offset of zero', () => {
   const clock = new ClockEstimator();
@@ -94,4 +94,14 @@ test('a new measurement is due after the interval only', () => {
   assert.equal(clock.due(), false);
   now = 1000 + PING_INTERVAL_MS + 10;
   assert.equal(clock.due(), true);
+});
+
+test('an old clean sample gives way once the clocks may have moved', () => {
+  // A sleeping laptop or a time sync steps the clock. A very fast sample taken
+  // before that must not outrank every later one for the rest of the session.
+  const clock = new ClockEstimator();
+  clock.onPong(clock.answer(clock.ping(1000), 1001, 1001), 1002);
+  const later = 1000 + SAMPLE_MAX_AGE_MS + 1;
+  clock.onPong(clock.answer(clock.ping(later), later + 5040, later + 5040), later + 80);
+  assert.equal(clock.offset(), 5000);
 });
