@@ -67,19 +67,42 @@ export const EXTENSIONS = [
   },
 ];
 
-// The FMHY documentation names filterlist.txt as the uBlock Origin build. That
-// build blocks the unsafe sites and the not recommended ones, which is the set
-// this profile wants. The text lands in uBlock's own filters, so a room filters
-// with no network.
+// Each list is a subscription by URL, so uBlock fetches it again when it expires.
+// A copy pasted into My filters never changes after the day it was written.
+// The FMHY documentation names filterlist.txt as the uBlock Origin build. The
+// two HaGeZi lists cover pop-up ad hosts and fake shops and scam sites.
 export const LISTS = [
   {
     key: 'fmhy',
     title: 'FMHY Filterlist',
     url: 'https://raw.githubusercontent.com/fmhy/FMHYFilterlist/main/filterlist.txt',
     page: 'https://github.com/fmhy/FMHYFilterlist',
-    minBytes: 2000,
+  },
+  {
+    key: 'hagezi-popups',
+    title: 'HaGeZi Pop-Up Ads',
+    url: 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/popupads.txt',
+    page: 'https://github.com/hagezi/dns-blocklists',
+  },
+  {
+    key: 'hagezi-fake',
+    title: 'HaGeZi Fake',
+    url: 'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/fake.txt',
+    page: 'https://github.com/hagezi/dns-blocklists',
   },
 ];
+
+// Lists uBlock ships with but leaves off: cookie notices, pop-up overlays and
+// its own annoyance rules.
+export const STOCK_LISTS = [
+  'fanboy-cookiemonster',
+  'ublock-cookies-easylist',
+  'adguard-popup-overlays',
+  'ublock-annoyances',
+];
+
+// Raise this when the lists change, so a profile set up earlier runs again.
+export const LISTS_VERSION = 2;
 
 export const MARKER = 'brosr-safe-browsing.json';
 
@@ -160,14 +183,14 @@ export function installExtensions(profile, dir = RUNTIME) {
   return installed;
 }
 
-// The filter text is cached beside the XPIs, so a rerun needs no network. A
+// The audit and proof tools read the list text. It is cached beside the XPIs. A
 // refresh option skips the cache and takes the upstream text.
 export async function fetchListText(list, dir = RUNTIME, options = {}) {
   const file = path.join(dir, `${list.key}.txt`);
   if (!options.refresh) {
     try {
       const hit = fs.readFileSync(file, 'utf8');
-      if (hit.length >= list.minBytes) return hit;
+      if (hit.length >= (list.minBytes || 2000)) return hit;
     } catch {
       // No cached copy yet.
     }
@@ -175,7 +198,7 @@ export async function fetchListText(list, dir = RUNTIME, options = {}) {
   const res = await fetch(list.url, { redirect: 'follow' });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const text = await res.text();
-  if (text.length < list.minBytes) throw new Error(`${text.length} bytes is too small`);
+  if (text.length < (list.minBytes || 2000)) throw new Error(`${text.length} bytes is too small`);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, text);
   return text;
@@ -305,101 +328,37 @@ async function openPane(bidi, context, uuid, pane) {
   return frame;
 }
 
-// The dashboard page runs inside uBlock, so it can write the same storage the
-// blocker reads at startup. That skips the dashboard widgets, which throw when
-// a script drives them.
-// uBlock keeps My filters in its own store and compiles a copy beside it, so a
-// storage write alone leaves the engine on the old copy. The dashboard message
-// pair below is the path its own Apply button uses: writeUserFilters saves and
-// reloadAllFilters rebuilds the engine. The storage keys stay as a fallback for
-// a build without the message channel.
-const writeFilters = (text) => `(async () => {
+// The dashboard page runs inside uBlock, so it can send the same messages the
+// Filter lists pane sends. An earlier setup pasted the FMHY text into My filters,
+// and that frozen copy is cleared here. Filters a person typed are kept.
+const subscribe = (urls, stock, refresh) => `(async () => {
   try {
-    const api = typeof browser !== 'undefined' ? browser : chrome;
-    const all = await api.storage.local.get();
-    const selected = new Set(all.selectedFilterLists || []);
-    selected.add('user-filters');
-    const stale = Object.keys(all).filter(
-      (key) => key === 'cache/compiled/user-filters' || key.startsWith('cache/selfie/')
-    );
-    if (stale.length) await api.storage.local.remove(stale);
-    // The asset key carries the rules for the current build, and the legacy
-    // setting stays for a build that still reads it.
-    await api.storage.local.set({
-      userFilters: ${JSON.stringify(text)},
-      'user-filters': ${JSON.stringify(text)},
-      selectedFilterLists: [...selected],
-    });
-    let via = 'settings write';
-    if (typeof vAPI !== 'undefined' && vAPI.messaging) {
-      const details = await vAPI.messaging.send('dashboard', { what: 'readUserFilters' });
-      const enabled = details && details.enabled === false ? false : true;
-      const saved = await vAPI.messaging.send('dashboard', {
-        what: 'writeUserFilters',
-        content: ${JSON.stringify(text)},
-        enabled,
-        trusted: false,
-      });
-      if (saved && saved.error) throw new Error(saved.error);
-      await vAPI.messaging.send('dashboard', { what: 'reloadAllFilters' });
-      via = 'dashboard message, engine reloaded';
+    const send = (what, extra) => vAPI.messaging.send('dashboard', { what, ...extra });
+    const mine = await send('readUserFilters');
+    if (mine && String(mine.content || '').startsWith('! Title: FMHY')) {
+      await send('writeUserFilters', { content: '', enabled: true, trusted: false });
     }
-    const after = await api.storage.local.get(['userFilters', 'user-filters', 'selectedFilterLists']);
-    return JSON.stringify({
-      filters: (after['user-filters'] || after.userFilters || '').length,
-      selected: (after.selectedFilterLists || []).length,
-      removed: stale.length,
-      via,
+    await send('applyFilterListSelection', {
+      toSelect: ${JSON.stringify(stock)},
+      toImport: ${JSON.stringify(urls.join('\n'))},
+      merge: true,
     });
+    await send('reloadAllFilters');
+    if (${Boolean(refresh)}) await send('supportUpdateNow', { assetKeys: ${JSON.stringify(urls)} });
+    return JSON.stringify({ ok: true });
   } catch (error) {
     return JSON.stringify({ error: error.message });
   }
 })()`;
 
-const readStoredFilters = `(async () => {
-  const api = typeof browser !== 'undefined' ? browser : chrome;
-  const all = await api.storage.local.get(['userFilters', 'user-filters', 'selectedFilterLists']);
-  return JSON.stringify({
-    filters: (all['user-filters'] || all.userFilters || '').length,
-    legacy: (all.userFilters || '').length,
-    selected: (all.selectedFilterLists || []).length,
+// A list counts once uBlock has it switched on and has read rules from it.
+const readLists = (keys) => `(async () => {
+  const details = await vAPI.messaging.send('dashboard', { what: 'getLists' });
+  const rows = ${JSON.stringify(keys)}.map((key) => {
+    const list = (details.available || {})[key] || {};
+    return { key, on: list.off === false, rules: list.entryCount || 0 };
   });
-})()`;
-
-const readPaneFilters = `(() => {
-  const wrapper = document.querySelector('.CodeMirror');
-  if (wrapper && wrapper.CodeMirror) return wrapper.CodeMirror.getValue().length;
-  const area = document.querySelector('#userFilters');
-  return area ? area.value.length : -1;
-})()`;
-
-// The filter box is a CodeMirror editor. The text goes through the editor
-// instance, because writing the textarea by hand leaves the editor out of step.
-const typeFilters = (text) => `(() => {
-  try {
-    const wrapper = document.querySelector('.CodeMirror');
-    if (wrapper && wrapper.CodeMirror && typeof wrapper.CodeMirror.setValue === 'function') {
-      wrapper.CodeMirror.setValue(${JSON.stringify(text)});
-      // The editor exposes no save(), so the textarea takes the text by hand.
-      // No input event, because the editor throws when one arrives.
-      const area = document.querySelector('#userFilters');
-      if (area) area.value = ${JSON.stringify(text)};
-    } else {
-      const area = document.querySelector('#userFilters');
-      if (!area) return 'no filter box';
-      area.value = ${JSON.stringify(text)};
-      area.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-    const apply = document.querySelector('#userFiltersApply') || document.querySelector('#buttonApply');
-    if (!apply) return 'no apply button';
-    // The pane enables the button on a change. A build that misses the event
-    // still takes the click, so the attribute goes first.
-    if (apply.disabled) apply.removeAttribute('disabled');
-    apply.click();
-    return 'applied ' + (document.querySelector('#userFilters').value.length);
-  } catch (error) {
-    return 'error: ' + error.message;
-  }
+  return JSON.stringify(rows);
 })()`;
 
 // The list names hosts, so a plain request to one of them answers whether the
@@ -499,29 +458,6 @@ export async function runProbes(bidi, context, options = {}) {
   }
 }
 
-async function addList(bidi, context, uuid, list, text) {
-  await bidi.cmd('browsingContext.navigate', {
-    context,
-    url: `moz-extension://${uuid}/dashboard.html`,
-    wait: 'complete',
-  });
-  const raw = await evaluate(bidi, context, writeFilters(text));
-  const out = JSON.parse(raw);
-  if (out.error) throw new Error(out.error);
-  if (out.filters !== text.length) {
-    throw new Error(`uBlock stored ${out.filters} of ${text.length} characters`);
-  }
-  return {
-    key: list.key,
-    title: list.title,
-    url: list.url,
-    page: list.page,
-    characters: out.filters,
-    lines: text.split('\n').length,
-    via: `${out.via}, ${out.selected} lists selected, ${out.removed} caches dropped`,
-  };
-}
-
 async function connect(port, timeoutMs = 60000) {
   let last = null;
   const end = Date.now() + timeoutMs;
@@ -600,7 +536,7 @@ export async function prepareSafeBrowsing(profile, options = {}) {
   const report = { staged, installed, configured: false, marker: readMarker(profile) };
   if (!options.configure) return report;
   if (staged.missing.length) return report;
-  if (report.marker && !options.force && !options.refresh) {
+  if (report.marker?.version === LISTS_VERSION && !options.force && !options.refresh) {
     report.configured = true;
     return report;
   }
@@ -620,6 +556,7 @@ export async function configure(profile, options = {}) {
   const log = options.log || (() => {});
   const port = Number(options.port || 9341);
   const result = {
+    version: LISTS_VERSION,
     when: new Date().toISOString(),
     profile,
     extensions: [],
@@ -646,12 +583,29 @@ export async function configure(profile, options = {}) {
       return seen[EXTENSIONS[0].id] ? seen : null;
     }, 45000, 1000, 'the extension ids');
 
-    const text = await fetchListText(LISTS[0], RUNTIME, { refresh: options.refresh });
-    log(`uBlock list ${LISTS[0].key} fetched, ${text.length} characters`);
-    const report = await addList(bidi, context, map[EXTENSIONS[0].id], LISTS[0], text);
-    result.lists.push(report);
-    log(`uBlock pane said: ${report.via}`);
-    log(`uBlock list ${LISTS[0].key} written`);
+    await bidi.cmd('browsingContext.navigate', {
+      context,
+      url: `moz-extension://${map[EXTENSIONS[0].id]}/dashboard.html`,
+      wait: 'complete',
+    });
+    const urls = LISTS.map((list) => list.url);
+    const wrote = JSON.parse(
+      await evaluate(bidi, context, subscribe(urls, STOCK_LISTS, options.refresh))
+    );
+    if (wrote.error) throw new Error(wrote.error);
+    // The download happens after the message answers. Closing early loses it.
+    let rows = [];
+    await waitFor(async () => {
+      rows = JSON.parse(await evaluate(bidi, context, readLists([...urls, ...STOCK_LISTS])));
+      return rows.every((row) => row.on && row.rules > 0);
+    }, 60000, 1000, 'the filter lists').catch(() => {
+      const late = rows.filter((row) => !row.on || !row.rules).map((row) => row.key);
+      throw new Error(`uBlock did not load: ${late.join(', ')}`);
+    });
+    // uBlock saves its settings a moment after the last change.
+    await sleep(4000);
+    result.lists = LISTS.map((list) => ({ ...list }));
+    log(`uBlock subscribed to ${LISTS.length} lists`);
   });
 
   // A new window reads the stored settings, so this proves the write landed.
@@ -660,29 +614,26 @@ export async function configure(profile, options = {}) {
     log(`verifying on ${verifyPort}`);
     await activeExtensions(bidi, profile, log);
     const map = prefUuids(profile);
-    const text = await fetchListText(LISTS[0], RUNTIME, { refresh: options.refresh });
     const context = (await bidi.cmd('browsingContext.getTree', {})).contexts[0].context;
     await bidi.cmd('browsingContext.navigate', {
       context,
       url: `moz-extension://${map[EXTENSIONS[0].id]}/dashboard.html`,
       wait: 'complete',
     });
-    let stored = null;
-    const characters = await waitFor(async () => {
-      stored = JSON.parse(await evaluate(bidi, context, readStoredFilters));
-      return stored.filters >= text.length - 5 ? stored.filters : null;
-    }, 30000, 700, 'the stored filters').catch(() => (stored ? stored.filters : 0));
-    if (!(characters >= text.length - 5)) {
-      throw new Error(`the stored filters read ${characters} of ${text.length} characters`);
-    }
+    const keys = [...LISTS.map((list) => list.url), ...STOCK_LISTS];
+    let rows = [];
+    await waitFor(async () => {
+      rows = JSON.parse(await evaluate(bidi, context, readLists(keys)));
+      return rows.every((row) => row.on && row.rules > 0);
+    }, 30000, 700, 'the stored lists').catch(() => {});
+    const held = rows.filter((row) => row.on && row.rules > 0).length;
     // The engine needs a moment after start, so the probe waits for it.
     await sleep(Number(options.settle || 12000));
     const probe = await runProbes(bidi, context);
     log(`probes blocked ${probe.blocked} of ${probe.want}, control ${probe.control.state}`);
     return {
-      filters: characters,
-      wantFilters: text.length,
-      selected: stored ? stored.selected : null,
+      filters: held,
+      wantFilters: keys.length,
       blocked: probe.blocked,
       probes: probe.rows,
       control: probe.control,
@@ -690,15 +641,15 @@ export async function configure(profile, options = {}) {
     };
   });
 
-  if (result.verified.filters < result.verified.wantFilters - 50) {
+  if (result.verified.filters < result.verified.wantFilters) {
     throw new Error(
-      `the filters did not persist: ${result.verified.filters} of ${result.verified.wantFilters} characters`
+      `the lists did not persist: ${result.verified.filters} of ${result.verified.wantFilters}`
     );
   }
   // Stored text is not enough. The engine must block a request, or the pass
   // reports a failure instead of a quiet success.
   if (!result.verified.blocked) {
-    throw new Error('the list is stored but no probe was blocked');
+    throw new Error('the lists are stored but no probe was blocked');
   }
   // The install page is the only path a signed build offers, so a missing list
   // entry is reported and does not throw away the rest of the pass.

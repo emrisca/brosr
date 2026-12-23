@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { newRoomKey } from '../core/seal.mjs';
+import { addBraveLists } from './brave-lists.mjs';
 import { prepareProfile } from '../zen/profile.mjs';
 import { buildChrome, buildXpi } from '../zen/package.mjs';
 import { detect, find, launchArgs, pinChromeExtension, rememberStart } from './browsers.mjs';
@@ -427,6 +428,7 @@ export async function prepare({ browser: browserId, bridge = true, onProgress, g
     const pstream = await ensureChromePStream();
     // The bridge goes first, because the room panel lives in it. The blocker
     // and P-Stream follow when their folders are there.
+    const lists = /brave/i.test(browser.id) ? await addBraveLists(browser.path, profileDir) : null;
     const dirs = [bridge.dir, blocker.dir, pstream.dir].filter(Boolean);
     ensureDir(profileDir);
     const pins = pinChromeExtension(profileDir, dirs);
@@ -440,6 +442,7 @@ export async function prepare({ browser: browserId, bridge = true, onProgress, g
       extensions: dirs.length,
       reused: existed,
       blocker: Boolean(blocker.dir),
+      listError: lists?.error || null,
       blockerError: blocker.error,
       pstream: Boolean(pstream.dir),
       pstreamError: pstream.error,
@@ -451,7 +454,9 @@ export async function prepare({ browser: browserId, bridge = true, onProgress, g
   const report = await prepareProfile(profileDir, {
     bridge: bridgeInfo.file,
     native: browser.native,
-    configure: false,
+    // The first start of a profile opens it headless once to add the lists.
+    lists: true,
+    binary: browser.path,
     onProgress,
     // A room profile that already matches its inputs is ready as it stands, so
     // the second start of a room does not copy anything.
@@ -469,6 +474,7 @@ export async function prepare({ browser: browserId, bridge = true, onProgress, g
     extensions,
     reused: Boolean(report.reused),
     blocker: Boolean(report.blocker),
+    listError: report.safeBrowsing?.error || null,
     staged: report.safeBrowsing ? report.safeBrowsing.staged : null,
   };
 }

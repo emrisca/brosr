@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   EXTENSIONS,
   LISTS,
+  STOCK_LISTS,
   cachedCopy,
   fetchListText,
   installExtensions,
@@ -100,4 +101,10 @@ test('a refresh takes the upstream list and a plain read takes the cache', async
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('every list is a subscription uBlock can fetch again', () => {
+  assert.equal(new Set(LISTS.map((list) => list.url)).size, LISTS.length);
+  for (const list of LISTS) assert.match(list.url, /^https:\/\/.+\.txt$/);
+  assert.ok(STOCK_LISTS.includes('adguard-popup-overlays'));
 });

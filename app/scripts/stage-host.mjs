@@ -117,6 +117,7 @@ const FILES = [
   'zen/package.mjs',
   'zen/profile.mjs',
   'zen/safe-browsing.mjs',
+  'host/brave-lists.mjs',
   // The relay is CommonJS. This file pins that, because an ancestor
   // package.json with type module would otherwise make node refuse it.
   'spike/package.json',

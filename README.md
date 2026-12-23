@@ -16,6 +16,9 @@ the one Chromium build a room runs, because it blocks ads and trackers itself. C
 plain Chromium cannot run full uBlock Origin, so a room refuses them and the setup screen says
 why.
 
+The first start of a room profile opens the browser hidden once to subscribe to the FMHY list and
+two HaGeZi lists (pop-up ads, fake and scam sites). The blocker keeps them up to date afterwards.
+
 Status: `v0.3.64` ships a signed macOS and Windows desktop app with a bundled Node.js runtime and
 Rust relay (bridge `0.4.15`). Rooms run in Firefox, Zen and Brave.
 

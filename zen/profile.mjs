@@ -11,6 +11,7 @@ import {
   cachedCopy,
   installExtensions,
   prepareSafeBrowsing,
+  LISTS_VERSION,
   stageExtensions,
 } from './safe-browsing.mjs';
 import { SITES, bookmarksHtml } from '../host/bookmarks.mjs';
@@ -229,6 +230,9 @@ const PREFS = [
   ['brosr.sites', JSON.stringify(['https://www.youtube.com/', 'https://fmhy.net/'])],
   // DNS-over-HTTPS (mode 2 falls back to native DNS for local/LAN hosts) plus
   // Encrypted Client Hello keeps ISP DNS/SNI filters from breaking Watch links.
+  // Try HTTPS first and fall back to HTTP. HTTPS-only refused room relays on a
+  // Tailscale address or a .local name.
+  ['dom.security.https_first', true],
   ['network.trr.mode', 2],
   ['network.trr.uri', 'https://mozilla.cloudflare-dns.com/dns-query'],
   ['network.dns.echconfig.enabled', true],
@@ -419,6 +423,8 @@ function reusable(profile, options, want) {
   if (options.force || options.refresh || options.configure) return null;
   const seen = readStamp(profile);
   if (!seen || !seen.complete || seen.input !== want) return null;
+  // A room that wants the filter lists does not reuse a profile without them.
+  if (options.lists && seen.lists !== LISTS_VERSION) return null;
   return seen;
 }
 
@@ -468,7 +474,8 @@ export async function prepareProfile(dir, options = {}) {
   report(2, 'Writing the profile');
   writeProfile(profile, { bridge: options.bridge, native: options.native });
   const safeBrowsing = await prepareSafeBrowsing(profile, {
-    configure: Boolean(options.configure),
+    configure: Boolean(options.configure || options.lists),
+    zen: options.binary,
     refresh: Boolean(options.refresh),
     force: Boolean(options.force),
     port: options.port,
@@ -487,6 +494,7 @@ export async function prepareProfile(dir, options = {}) {
       extensions: safeBrowsing.installed,
       blocker,
       configured: Boolean(safeBrowsing.configured),
+      lists: safeBrowsing.configured ? LISTS_VERSION : 0,
     });
   }
   return { profile, reused: false, blocker, safeBrowsing, staged };
@@ -536,7 +544,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   for (const miss of safeBrowsing.staged.missing) {
     console.log(`[zen] ${miss.name} is missing: ${miss.why}`);
   }
-  if (safeBrowsing.configured) console.log('[zen] uBlock Origin holds the FMHY list');
+  if (safeBrowsing.configured) console.log('[zen] uBlock Origin holds the room filter lists');
   if (process.argv.includes('--refresh')) console.log('[zen] list refreshed from upstream');
   if (safeBrowsing.error) console.log(`[zen] the setup pass failed: ${safeBrowsing.error}`);
   if (!zen) {
